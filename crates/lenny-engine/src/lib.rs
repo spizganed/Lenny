@@ -4,9 +4,27 @@
 //! A UI reads [`Engine::snapshot`] after each wake and sends [`Command`]s.
 //! Nothing here blocks the caller.
 
+mod adb;
+mod decode;
+mod engine;
+mod net;
+mod output;
+mod pair;
+mod picture;
+mod probe;
+mod server;
+mod stage;
+mod store;
+#[cfg(test)]
+mod tests;
+mod tls;
+mod video;
+
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
 
 pub use lenny_proto::message::{
     ByeReason, Camera, Caps, Codec, Control, Facing, Kind, Mode, Phone, Point, Quality, Range, Set, State, Status,
@@ -111,7 +129,7 @@ pub enum CameraStatus {
 }
 
 /// The picture other apps get. Its size stays the same when the phone turns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Output {
     pub w: u32,
     pub h: u32,
@@ -125,7 +143,7 @@ impl Default for Output {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Fit {
     /// The whole picture with bars.
     Bars,
@@ -181,7 +199,22 @@ pub trait Engine: Send + Sync {
     /// The newest picture. Older ones are gone.
     fn picture(&self) -> Option<Arc<Picture>>;
     fn send(&self, command: Command);
+    /// Names and values for a bug report. Nothing private: no names of phones,
+    /// no addresses, no keys.
+    fn facts(&self) -> Vec<(String, String)> {
+        vec![]
+    }
 }
 
 /// Called from engine threads when the snapshot or the picture changed.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+pub use probe::decoder_test;
+
+/// Starts the engine. It stops when the last `Arc` is dropped: a live phone
+/// gets `bye` and connects again later.
+///
+/// This never fails. What goes wrong is in [`Snapshot::problem`].
+pub fn start(config: Config, wake: Wake) -> Arc<dyn Engine> {
+    engine::start(config, wake, engine::Parts::default())
+}
