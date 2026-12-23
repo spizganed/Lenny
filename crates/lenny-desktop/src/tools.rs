@@ -19,6 +19,8 @@ pub struct Tool {
     pub shown: SharedString,
     pub off: bool,
     has_auto: bool,
+    /// On or off: neither is a change away from Auto.
+    pub toggle: bool,
 }
 
 const SHUTTERS: [f64; 22] = [
