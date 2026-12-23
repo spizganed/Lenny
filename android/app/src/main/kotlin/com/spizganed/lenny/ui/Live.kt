@@ -62,10 +62,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.spizganed.lenny.App
 import com.spizganed.lenny.Controls
+import com.spizganed.lenny.Health
 import com.spizganed.lenny.Link
 import com.spizganed.lenny.Quality
 import com.spizganed.lenny.R
 import com.spizganed.lenny.Side
+import com.spizganed.lenny.WHITES
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -89,14 +91,6 @@ private class Tool(
 )
 
 private val SHUTTERS = listOf(30, 40, 50, 60, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 2500, 3200, 4000)
-private val WHITES = listOf(
-    CameraMetadata.CONTROL_AWB_MODE_INCANDESCENT to "Bulb",
-    CameraMetadata.CONTROL_AWB_MODE_FLUORESCENT to "Tube",
-    CameraMetadata.CONTROL_AWB_MODE_AUTO to "Auto",
-    CameraMetadata.CONTROL_AWB_MODE_DAYLIGHT to "Daylight",
-    CameraMetadata.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT to "Cloudy",
-    CameraMetadata.CONTROL_AWB_MODE_SHADE to "Shade",
-)
 
 private fun <T> List<T>.nearest(to: Float, value: (T) -> Float) = indices.minByOrNull { abs(ln(value(this[it]) / to)) } ?: 0
 
@@ -117,14 +111,15 @@ private fun tools(app: App, side: Side): List<Tool> = buildList {
             { copy(ev = steps[it], iso = null, shutter = null) }, { copy(ev = 0) },
         ))
     }
+    if (app.stream.fast && app.link is Link.Live) return@buildList // The camera keeps the others on Auto.
     val iso = side.iso
     val shutter = side.shutter
     if (iso != null && shutter != null) {
         // ISO and shutter go manual together, from what Auto uses now: the picture does not jump.
         val isos = (0..60).map { (100 * 2f.pow((it - 3) / 3f)).roundToInt() }.filter { it in iso.lower..minOf(iso.upper, 12800) }
         val speeds = SHUTTERS.filter { 1_000_000_000L / it in shutter.lower..shutter.upper }
-        val nowIso = c.iso ?: app.camera.autoIso
-        val nowShutter = c.shutter ?: app.camera.autoShutter
+        val nowIso = c.iso ?: app.camera.iso
+        val nowShutter = c.shutter ?: app.camera.shutter
         val i = isos.nearest(nowIso.toFloat()) { it.toFloat() }
         val s = speeds.nearest(1e9f / nowShutter) { it.toFloat() }
         val free: Controls.() -> Controls = { copy(iso = null, shutter = null) }
@@ -141,11 +136,13 @@ private fun tools(app: App, side: Side): List<Tool> = buildList {
             if (c.focus != null) near(c.focus) else if (c.point != null) "Point" else "Auto",
         ))
     }
-    val whites = WHITES.filter { it.first in side.whites }
+    val auto = Triple(CameraMetadata.CONTROL_AWB_MODE_AUTO, "Auto", 0)
+    val whites = WHITES.toMutableList().apply { add(2, auto) }.filter { it.first in side.whites }
     if (whites.size > 1) {
         add(Tool(
             "Colour", R.drawable.ic_thermometer, whites.map { it.second }, 1, whites.indexOfFirst { it.first == c.white }.coerceAtLeast(0),
-            c.white == CameraMetadata.CONTROL_AWB_MODE_AUTO, { copy(white = whites[it].first) }, { copy(white = CameraMetadata.CONTROL_AWB_MODE_AUTO) },
+            c.white == auto.first && c.kelvin == null, { copy(white = whites[it].first, kelvin = null) }, { copy(white = auto.first, kelvin = null) },
+            c.kelvin?.let { "$it K" } ?: whites.find { it.first == c.white }?.second ?: "Auto",
         ))
     }
 }
@@ -188,6 +185,7 @@ fun BoxScope.LiveControls(app: App, live: Boolean, sideways: Boolean, safe: Padd
             Alignment.CenterHorizontally,
         ) {
             Hint(app)
+            Note(app)
             AllAuto(app)
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 val fill = LocalPalette.current.panel
@@ -197,7 +195,7 @@ fun BoxScope.LiveControls(app: App, live: Boolean, sideways: Boolean, safe: Padd
                     Box(Modifier.size(52.dp))
                 }
                 Lenses(app, side)
-                if (app.camera.hasOther) FlipButton(app, fill, 52.dp) else Box(Modifier.size(52.dp))
+                if (app.camera.other != null) FlipButton(app, fill, 52.dp) else Box(Modifier.size(52.dp))
             }
             Dock(app, side, open) { open = it }
         }
@@ -232,17 +230,26 @@ private fun Status(app: App, name: String) {
             .padding(horizontal = 16.dp),
     ) {
         Row(Modifier.height(48.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-            LiveDot()
+            val lost = (app.link as? Link.Live)?.lost == true
+            if (lost) Spinner(p.warn, 14.dp) else LiveDot()
             Txt(name, Type.label, Modifier.widthIn(max = 150.dp), lines = 1)
-            Txt("${app.latency} ms", Type.number, color = p.muted)
+            val trouble = when {
+                lost -> "Connecting again"
+                app.stream.tooHot -> "Too hot"
+                app.camera.health == Health.CameraBusy -> "Another app has the camera"
+                app.camera.health == Health.CameraFailed -> "The camera does not start"
+                else -> null
+            }
+            Txt(trouble ?: "${app.latency} ms", Type.number, color = if (trouble != null) p.warn else p.muted, lines = 1)
         }
         if (more) {
             Column(Modifier.padding(bottom = 14.dp), Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.widthIn(max = 270.dp).background(p.control, CircleShape).padding(3.dp)) {
-                    Segments(Quality.entries, app.quality, Quality::label, Modifier.fillMaxWidth(), height = 40.dp) { app.quality = it }
+                    Segments(Quality.entries, app.stream.quality, Quality::label, Modifier.fillMaxWidth(), height = 40.dp) { app.quality = it }
                 }
-                Txt(app.quality.about, Type.small, Modifier.padding(start = 4.dp, bottom = 6.dp), p.muted)
-                for ((k, v) in listOf("Picture" to app.quality.picture, "Data" to "${app.quality.mbits} Mbit/s")) {
+                Txt(app.stream.quality?.about ?: "Picked on the computer", Type.small, Modifier.padding(start = 4.dp, bottom = 6.dp), p.muted)
+                val mode = app.stream.mode
+                for ((k, v) in listOf("Picture" to "${mode.w} × ${mode.h}, ${mode.fps} fps", "Data" to "${(app.stream.kbps / 1000f).roundToInt()} Mbit/s")) {
                     Row(Modifier.padding(start = 4.dp)) { Txt(k, Type.small, Modifier.widthIn(min = 72.dp), p.muted); Txt(v, Type.number) }
                 }
             }
@@ -292,6 +299,16 @@ private fun Hint(app: App) {
     }
 }
 
+/** What changed by itself, for a few seconds. */
+@Composable
+private fun Note(app: App) {
+    var last by remember { mutableStateOf("") }
+    app.note?.let { last = it }
+    AnimatedVisibility(app.note != null, enter = fadeIn(), exit = fadeOut() + scaleOut(targetScale = 0.94f)) {
+        Bar { Txt(last, Type.small, Modifier.padding(16.dp, 10.dp), align = TextAlign.Center) }
+    }
+}
+
 private fun times(z: Float) = (if (abs(z - z.roundToInt()) < 0.05f) "${z.roundToInt()}" else "%.1f".format(z)) + "×"
 
 /** The lenses are stops of one zoom. A tap glides there; the lens in use shows the exact zoom. */
@@ -303,12 +320,16 @@ private fun Lenses(app: App, side: Side) {
     val zoom = app.controls.zoom
     val moving = glide?.isActive == true
     val current = side.stops.lastOrNull { it <= (if (moving) goal else zoom) + 0.01f } ?: side.stops.first()
+    // Lenses that Android gives only as another camera.
+    val others = app.camera.sides.filter { it.front == side.front && it !== side }
+    val stops = (side.stops + others.flatMap { it.stops }).distinct().sorted()
     Bar {
         Segments(
-            side.stops, current, { if (it == current) times(zoom) else times(it).dropLast(1) },
+            stops, current, { if (it == current) times(zoom) else times(it).dropLast(1) },
             Modifier.padding(4.dp), height = 44.dp, itemWidth = 56.dp,
         ) { stop ->
             glide?.cancel()
+            if (stop !in side.stops) return@Segments app.use(others.first { stop in it.stops })
             goal = stop
             glide = scope.launch {
                 // In powers: the zoom looks even from end to end.
@@ -370,6 +391,10 @@ private fun Dock(app: App, side: Side, open: String?, setOpen: (String?) -> Unit
                 }
             }
         }
+        if (app.stream.fast) Txt(
+            "At 60 pictures a second the camera sets the rest by itself", Type.small,
+            Modifier.fillMaxWidth().padding(vertical = 6.dp), p.muted, TextAlign.Center,
+        )
         Row(Modifier.fillMaxWidth()) {
             all.forEach { tool -> ToolButton(tool, open == tool.name, Modifier.weight(1f)) { setOpen(tool.name.takeIf { it != open }) } }
         }
@@ -411,7 +436,7 @@ private fun AllAuto(app: App) {
     ) {
         Row(
             Modifier
-                .tap("Everything back to Auto", depth = 0.94f) { app.control { Controls(zoom = zoom, torch = torch) } }
+                .tap("Everything back to Auto", depth = 0.94f) { app.control { Controls(zoom = zoom, torch = torch, steady = steady) } }
                 .background(p.panel, CircleShape)
                 .border(1.dp, p.border, CircleShape)
                 .height(44.dp)

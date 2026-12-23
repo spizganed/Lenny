@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -15,21 +16,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.lifecycleScope
 import com.spizganed.lenny.ui.ProvideTheme
 import com.spizganed.lenny.ui.Screen
 import com.spizganed.lenny.ui.Theme
 
 class MainActivity : ComponentActivity() {
     private lateinit var app: App
-    private var scene by mutableStateOf(false)
     private var allowed by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        app = App(applicationContext, lifecycleScope)
+        app = (application as Lenny).app
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        app.search()
         onNewIntent(intent)
         // The picture turns with the phone at once, without Android's spin of a screenshot.
         window.attributes = window.attributes.apply { rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_SEAMLESS }
@@ -43,14 +41,18 @@ class MainActivity : ComponentActivity() {
                 val style = if (light) SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT) else SystemBarStyle.dark(Color.TRANSPARENT)
                 enableEdgeToEdge(style, style)
             }
-            ProvideTheme(app.theme) { Screen(app, allowed, scene) { requestPermissions(arrayOf(Manifest.permission.CAMERA), 0) } }
+            // The notification shows that the camera is on when the app is not. Android asks only twice.
+            LaunchedEffect(app.link is Link.Live) {
+                if (app.link is Link.Live && !app.scene && Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+            }
+            ProvideTheme(app.theme) { Screen(app, allowed) { requestPermissions(arrayOf(Manifest.permission.CAMERA), 0) } }
         }
     }
 
-    /** Screenshots without a view of the room: `am start ... --ez scene true`. It stays on until the app ends. */
+    /** Tests without a view of the room: `am start ... --ez scene true`. It stays on until the app ends. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.getBooleanExtra("scene", false)) scene = true
+        if (packageName.endsWith(".dev") && intent.getBooleanExtra("scene", false)) app.scene()
     }
 
     // Also after a change in Android's settings.
@@ -63,16 +65,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        app.camera.resume()
+        app.visible = true
     }
 
     override fun onStop() {
-        app.camera.pause()
+        app.visible = false
         super.onStop()
-    }
-
-    override fun onDestroy() {
-        app.camera.release()
-        super.onDestroy()
     }
 }

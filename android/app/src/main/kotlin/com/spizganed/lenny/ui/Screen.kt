@@ -71,20 +71,21 @@ import kotlin.random.Random
  * connect panel, and grows to the whole screen when a computer connects.
  */
 @Composable
-fun Screen(app: App, allowed: Boolean, scene: Boolean, askCamera: () -> Unit) {
+fun Screen(app: App, allowed: Boolean, askCamera: () -> Unit) {
+    val scene = app.scene
     val p = LocalPalette.current
     val live = app.link is Link.Live
     val grow by animateFloatAsState(if (live) 1f else 0f, Motion.scene(), label = "grow")
     val g = grow.coerceIn(0f, 1f)
     var settings by remember { mutableStateOf(false) }
-    var dark by remember { mutableStateOf(false) }
+    val dark = app.dark
     var touches by remember { mutableIntStateOf(0) }
-    if (!live && dark) dark = false
+    LaunchedEffect(live) { if (!live) app.dark(false) }
 
     LaunchedEffect(live, app.idleDark, touches, dark) {
         if (!live || !app.idleDark || dark) return@LaunchedEffect
         delay(60_000)
-        dark = true
+        app.dark(true)
     }
 
     BoxWithConstraints(
@@ -118,12 +119,13 @@ fun Screen(app: App, allowed: Boolean, scene: Boolean, askCamera: () -> Unit) {
                 )
                 .clip(RoundedCornerShape(lerp(28.dp, 0.dp, g))),
         ) {
-            Stage(app, allowed, scene, live, Modifier.fillMaxSize())
+            Stage(app, allowed, live, Modifier.fillMaxSize())
+            ScanFrame(app.scanning)
             if (!allowed && !scene) Permission(askCamera)
             if (allowed || scene) {
                 CompositionLocalProvider(LocalPalette provides OnStage) {
                     AnimatedVisibility(
-                        !live && app.camera.hasOther, Modifier.align(Alignment.BottomEnd).padding(12.dp), enter = fadeIn(tween(160)), exit = fadeOut(tween(160)),
+                        !live && app.camera.other != null, Modifier.align(Alignment.BottomEnd).padding(12.dp), enter = fadeIn(tween(160)), exit = fadeOut(tween(160)),
                     ) { FlipButton(app, OnStage.panel) }
                 }
             }
@@ -159,14 +161,14 @@ fun Screen(app: App, allowed: Boolean, scene: Boolean, askCamera: () -> Unit) {
                         alpha = calm * calm
                         if (sideways) translationX = size.width * g else translationY = size.height * 0.6f * g
                     },
-            ) { ConnectPanel(app) }
+            ) { ConnectPanel(app, allowed || scene, askCamera) }
         }
 
         // Live.
         CompositionLocalProvider(LocalPalette provides OnStage) {
-            LiveControls(app, live, sideways, safe) { dark = true }
+            LiveControls(app, live, sideways, safe) { app.dark(true) }
         }
-        Blackout(dark, app) { dark = false }
+        Blackout(dark, app) { app.dark(false) }
         Sheet(settings, { settings = false }) {
             SettingsPanel(app) {
                 settings = false
@@ -178,7 +180,8 @@ fun Screen(app: App, allowed: Boolean, scene: Boolean, askCamera: () -> Unit) {
         BackHandler(live && !dark) { app.disconnect() }
         BackHandler(app.link is Link.Connecting) { app.disconnect() }
         BackHandler(settings) { settings = false }
-        BackHandler(dark) { dark = false }
+        BackHandler(app.scanning) { app.scan(false) }
+        BackHandler(dark) { app.dark(false) }
     }
 }
 

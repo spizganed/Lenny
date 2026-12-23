@@ -1,5 +1,8 @@
 package com.spizganed.lenny.ui
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -40,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,15 +57,20 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import com.spizganed.lenny.App
 import com.spizganed.lenny.Computer
 import com.spizganed.lenny.Link
 import com.spizganed.lenny.Quality
 import com.spizganed.lenny.R
+import kotlinx.coroutines.launch
 
 /** The mark of the app icon and the name. */
 @Composable
@@ -97,9 +106,9 @@ fun DrawScope.mark(p: Palette, frame: Size, ring: Float = 1f, ringAt: Offset = O
 }
 
 @Composable
-fun ConnectPanel(app: App) {
+fun ConnectPanel(app: App, sees: Boolean, askCamera: () -> Unit) {
     val p = LocalPalette.current
-    val connecting = (app.link as? Link.Connecting)?.to
+    val connecting = app.link as? Link.Connecting
     var typing by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
         Column(
@@ -110,7 +119,9 @@ fun ConnectPanel(app: App) {
                 .padding(6.dp)
                 .animateContentSize(spring(0.86f, 380f)),
         ) {
-            if (app.computers.isEmpty()) {
+            // One from the QR code or a typed address is in no list.
+            val rows = app.computers + listOfNotNull(connecting?.to?.takeIf { to -> app.computers.none { it.same(to) } })
+            if (rows.isEmpty()) {
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(horizontal = 14.dp),
                     Arrangement.spacedBy(14.dp),
@@ -123,21 +134,31 @@ fun ConnectPanel(app: App) {
                     }
                 }
             }
-            app.computers.forEach { pc ->
+            rows.forEach { pc ->
                 // Each one rises in when it is found.
-                var here by remember(pc) { mutableStateOf(false) }
-                LaunchedEffect(pc) { here = true }
+                val id = pc.fingerprint ?: pc.name
+                var here by remember(id) { mutableStateOf(false) }
+                LaunchedEffect(id) { here = true }
                 AnimatedVisibility(here, enter = fadeIn(tween(200)) + scaleIn(spring(0.8f, 420f), 0.94f), exit = fadeOut()) {
-                    ComputerRow(pc, connecting) { if (connecting == pc) app.disconnect() else app.connect(pc) }
+                    ComputerRow(pc, connecting) { if (connecting?.to?.same(pc) == true) app.disconnect() else app.connect(pc) }
                 }
             }
         }
         AnimatedVisibility(
             typing, enter = expandVertically(spring(0.86f, 380f)) + fadeIn(), exit = shrinkVertically(spring(1f, 500f)) + fadeOut(),
         ) {
-            Address { typing = false; app.connect(Computer(it, "Wi-Fi")) }
+            Address { typing = false; app.connect(it) }
         }
-        PrimaryButton("Scan the code on your PC", R.drawable.ic_scan_qr_code) { app.connect(app.computers.firstOrNull() ?: return@PrimaryButton) }
+        AnimatedVisibility(
+            app.problem != null, enter = expandVertically(spring(0.86f, 380f)) + fadeIn(), exit = shrinkVertically(spring(1f, 500f)) + fadeOut(),
+        ) {
+            var last by remember { mutableStateOf("") }
+            app.problem?.let { last = it }
+            Txt(last, Type.body, Modifier.fillMaxWidth().padding(horizontal = 14.dp), p.danger)
+        }
+        PrimaryButton(if (app.scanning) "Stop scanning" else "Scan the code on your PC", R.drawable.ic_scan_qr_code) {
+            if (sees) app.scan(!app.scanning) else askCamera()
+        }
         Box(
             Modifier.fillMaxWidth().tap(depth = 0.97f) { typing = !typing }.height(44.dp),
             Alignment.Center,
@@ -146,9 +167,9 @@ fun ConnectPanel(app: App) {
 }
 
 @Composable
-private fun ComputerRow(pc: Computer, connecting: Computer?, onClick: () -> Unit) {
+private fun ComputerRow(pc: Computer, connecting: Link.Connecting?, onClick: () -> Unit) {
     val p = LocalPalette.current
-    val busy = connecting == pc
+    val busy = connecting?.to?.same(pc) == true
     Row(
         Modifier
             .fillMaxWidth()
@@ -166,7 +187,7 @@ private fun ComputerRow(pc: Computer, connecting: Computer?, onClick: () -> Unit
             Txt(pc.name, Type.label, lines = 1)
             AnimatedContent(busy, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(100)) }, label = "state") {
                 Txt(
-                    if (it) "Connecting. Tap to cancel" else if (pc.cable) "USB cable, the lowest delay" else "On this Wi-Fi",
+                    if (it) (if (connecting?.asked == true) "Allow this phone on your PC" else "Connecting. Tap to cancel") else if (pc.cable) "USB cable, the lowest delay" else "On this Wi-Fi",
                     Type.small, color = p.muted, lines = 1,
                 )
             }
@@ -238,9 +259,34 @@ fun SettingsPanel(app: App, guide: () -> Unit) {
         Txt(app.quality.about, Type.small, color = p.muted)
         Switch(app.grid, "Grid lines") { app.grid = it }
         Switch(app.lockTurn, "Lock rotation") { app.lockTurn = it }
+        Switch(app.mirror, "Mirror the picture for the PC") { app.mirror = it }
+        Txt("Turn the picture for the PC", Type.small, Modifier.padding(top = 6.dp), p.muted)
+        Box(Modifier.padding(vertical = 8.dp).background(p.control, CircleShape).padding(4.dp)) {
+            Segments(listOf(0, 90, 180, 270), app.rotate, { "$it°" }, Modifier.fillMaxWidth()) { app.rotate = it }
+        }
         Switch(app.idleDark, "Go dark after a minute while live") { app.idleDark = it }
-        Box(Modifier.fillMaxWidth().tap(depth = 0.98f) { guide() }.height(48.dp), Alignment.CenterStart) {
-            Txt("Show the guide again", Type.label, color = p.accent)
+        val context = LocalContext.current
+        val clipboard = LocalClipboard.current
+        val scope = rememberCoroutineScope()
+        var copied by remember { mutableStateOf(false) }
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+            Action("Show the guide again", guide)
+            Action(if (copied) "Copied" else "Copy report") {
+                scope.launch {
+                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Lenny report", app.report())))
+                    copied = true
+                }
+            }
+        }
+        Action("Report a problem") {
+            try {
+                context.startActivity(Intent(Intent.ACTION_VIEW, "https://github.com/spizganed/Lenny/issues/new".toUri()))
+            } catch (_: ActivityNotFoundException) { // No browser.
+            }
         }
     }
 }
+
+@Composable
+private fun Action(text: String, onClick: () -> Unit) =
+    Box(Modifier.tap(depth = 0.97f, onClick = onClick).height(48.dp), Alignment.CenterStart) { Txt(text, Type.label, color = LocalPalette.current.accent) }
