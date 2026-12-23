@@ -8,3 +8,22 @@ edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-only"
 publish = false
+
+# Two fixes of upstream backported by nyxov, which uses the same versions:
+# a popup that crashed on NVIDIA with X11, and a lost first frame on Windows.
+[patch.crates-io]
+gpui-fast-wgpu = { git = "https://github.com/spizganed/gpui-fast", rev = "12e1a25985f0428518d551476196cb5129ddea2c" }
+gpui-fast-windows = { git = "https://github.com/spizganed/gpui-fast", rev = "12e1a25985f0428518d551476196cb5129ddea2c" }
+gpui-fast-d3d11 = { git = "https://github.com/spizganed/gpui-fast", rev = "12e1a25985f0428518d551476196cb5129ddea2c" }
+
+[profile.dev]
+debug = "line-tables-only"
+
+# The crates of others change rarely and draw the frames: worth one slow build.
+[profile.dev.package."*"]
+debug = false
+opt-level = 2
+
+[profile.release]
+lto = "fat"
+codegen-units = 1

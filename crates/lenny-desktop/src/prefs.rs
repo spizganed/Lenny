@@ -1,0 +1,40 @@
+//! What the window remembers: `window.json` in the data folder.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::look::Theme;
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Prefs {
+    pub theme: Theme,
+    /// The first start is over.
+    pub guided: bool,
+}
+
+impl Prefs {
+    pub fn load(dir: &Path) -> Self {
+        std::fs::read(dir.join("window.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    pub fn save(&self, dir: &Path) {
+        let done = std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::write(dir.join("window.json"), serde_json::to_vec(self).unwrap_or_default()));
+        if let Err(e) = done {
+            log::warn!("window.json: {e}");
+        }
+    }
+}
+
+pub fn data_dir() -> PathBuf {
+    let from = |name| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
+    if cfg!(windows) {
+        return from("LOCALAPPDATA").unwrap_or_else(std::env::temp_dir).join("Lenny");
+    }
+    from("XDG_DATA_HOME")
+        .or_else(|| Some(from("HOME")?.join(".local/share")))
+        .unwrap_or_else(std::env::temp_dir)
+        .join("lenny")
+}

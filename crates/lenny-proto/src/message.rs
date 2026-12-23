@@ -40,7 +40,8 @@ pub enum Message {
     Ping {
         t1: i64,
     },
-    /// Every 100 ms while frames come: the last frame here, and how old it was.
+    /// Every 100 ms while frames come: the last frame here, and how old it was
+    /// when it was decoded.
     /// The phone sets its bitrate by this.
     Got {
         seq: u32,
@@ -85,7 +86,8 @@ pub struct Welcome {
     pub app: String,
     /// Ties the video connection to this one.
     pub session: String,
-    /// Codecs this PC can decode, best first.
+    /// Codecs this PC can decode, best first. A newer one is skipped.
+    #[serde(deserialize_with = "known")]
     pub codecs: Vec<Codec>,
     /// Only after a new pairing. The phone keeps it for the next connect.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -103,8 +105,16 @@ pub enum ByeReason {
     Denied,
     /// The token of the QR code is used or too old.
     Expired,
-    /// Another phone is live.
+    /// Another phone is live. The same phone replaces its old connection.
     Busy,
+    /// A newer reason. The phone connects again.
+    #[serde(other)]
+    Unknown,
+}
+
+fn known<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Codec>, D::Error> {
+    let all = Vec::<serde_json::Value>::deserialize(d)?;
+    Ok(all.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

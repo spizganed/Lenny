@@ -1,0 +1,310 @@
+//! Settings, and the guide of the first start.
+
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, Bounds, Context, Div, Window, canvas, div, fill, point, px, size, transparent_black};
+use lenny_engine::{CameraStatus, Command, Fit, Link, Output, Set, Snapshot};
+
+use crate::app::Lenny;
+use crate::assets;
+use crate::look::{Look, Motion, Palette, Theme};
+use crate::parts::{button, col, icon, paint_mark, round_button, row, segments, switch, tap, title, txt};
+
+const SIZES: [(u32, u32, &str); 3] = [(1280, 720, "720p"), (1920, 1080, "1080p"), (3840, 2160, "4K")];
+const DOWNLOAD: &str = "https://github.com/spizganed/Lenny/releases/latest";
+
+type Pick = Box<dyn Fn(&mut Lenny, usize, &mut Context<Lenny>)>;
+
+impl Lenny {
+    pub fn panels(
+        &mut self,
+        snap: &Snapshot,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut all = Vec::new();
+        let t = self.springs.to("settings", if self.settings { 1. } else { 0. }, Motion::PART, window);
+        if t > 0.002 {
+            all.push(self.settings_panel(snap, t, p, window, cx));
+        }
+        let g = self.springs.to("guide", if self.guide.is_some() { 1. } else { 0. }, Motion::FADE, window);
+        if g > 0.002 {
+            all.push(self.guide_page(snap, g, p, window, cx));
+        }
+        all
+    }
+
+    fn settings_panel(
+        &mut self,
+        snap: &Snapshot,
+        t: f32,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let this = cx.entity();
+        let out = snap.output;
+        let mut choice = |id: &'static str, items: Vec<&'static str>, on: usize, pick: Pick| {
+            let at = self.springs.to(id, on as f32, Motion::PART, window);
+            let this = this.clone();
+            div().p(px(4.)).mt(px(6.)).mb(px(14.)).rounded_full().bg(p.control).child(segments(
+                id,
+                items.into_iter().map(Into::into).collect(),
+                Some(on),
+                at,
+                38.,
+                p,
+                move |i, _, cx| this.update(cx, |t, cx| pick(t, i, cx)),
+            ))
+        };
+        let theme = choice(
+            "theme",
+            Theme::ALL
+                .map(|t| match t {
+                    Theme::Oled => "OLED",
+                    Theme::Dark => "Dark",
+                    Theme::Light => "Light",
+                })
+                .into(),
+            Theme::ALL.iter().position(|t| *t == self.prefs.theme).unwrap_or(0),
+            Box::new(|this, i, cx| {
+                this.prefs.theme = Theme::ALL[i];
+                cx.set_global(Look(this.prefs.theme.palette()));
+                this.save();
+                cx.refresh_windows();
+            }),
+        );
+        let output = |o: Output| Command::Output(o);
+        let sizes = choice(
+            "size",
+            SIZES.map(|s| s.2).into(),
+            SIZES.iter().position(|s| (s.0, s.1) == (out.w, out.h)).unwrap_or(1),
+            Box::new(move |this, i, _| this.engine.send(output(Output { w: SIZES[i].0, h: SIZES[i].1, ..out }))),
+        );
+        let rate = choice(
+            "rate",
+            vec!["30 fps", "60 fps"],
+            usize::from(out.fps > 30),
+            Box::new(move |this, i, _| this.engine.send(output(Output { fps: [30, 60][i], ..out }))),
+        );
+        let shape = choice(
+            "fit",
+            vec!["Show all of it", "Fill the frame"],
+            usize::from(out.fit == Fit::Fill),
+            Box::new(move |this, i, _| this.engine.send(output(Output { fit: [Fit::Bars, Fit::Fill][i], ..out }))),
+        );
+        let lock = match &snap.link {
+            Link::Live(live) => {
+                let on = live.state.lock_turn;
+                let at = self.springs.to("lock", if on { 1. } else { 0. }, Motion::TOUCH, window);
+                Some(switch("lock", "Lock rotation", on, at, p).mx(px(-10.)).on_click(
+                    cx.listener(move |this, _, _, cx| this.set(Set { lock_turn: Some(!on), ..Default::default() }, cx)),
+                ))
+            }
+            _ => None,
+        };
+        let head = |text: &'static str| txt(text, 13., 500, p.muted);
+        let known = snap.known.iter().enumerate().map(|(i, k)| {
+            let id = k.id.clone();
+            row()
+                .h(px(44.))
+                .gap(px(10.))
+                .child(icon(assets::PHONE, 18., p.muted))
+                .child(txt(k.name.clone(), 15., 500, p.text).flex_1().truncate())
+                .child(
+                    tap(row(), ("forget", i), format!("Forget {}", k.name), transparent_black(), p)
+                        .h(px(32.))
+                        .px(px(12.))
+                        .rounded_full()
+                        .child(txt("Forget", 13., 600, p.danger))
+                        .on_click(cx.listener(move |this, _, _, _| this.engine.send(Command::Forget(id.clone())))),
+                )
+        });
+        let sheet = col()
+            .id("settings-sheet")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right(px(-24. - 340. * (1. - t)))
+            .w(px(364.))
+            .max_w_full()
+            .pr(px(48.))
+            .pl(px(24.))
+            .py(px(18.))
+            .overflow_y_scroll()
+            .occlude()
+            .bg(p.panel)
+            .border_l_1()
+            .border_color(p.border)
+            .child(row().justify_between().mb(px(14.)).child(title("Settings", 21., p.text)).child(
+                round_button("close", assets::CLOSE, "Close", 36., false, transparent_black(), p).mr(px(-8.)).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.settings = false;
+                        cx.notify();
+                    }),
+                ),
+            ))
+            .child(head("Theme"))
+            .child(theme)
+            .child(head("Camera size for other apps"))
+            .child(sizes)
+            .child(rate)
+            .child(head("When the shape is different"))
+            .child(shape)
+            .children(lock)
+            .when(!snap.known.is_empty(), |el| el.child(head("Phones").mt(px(8.))))
+            .children(known)
+            .child(
+                tap(row(), "again", "Show the guide again", transparent_black(), p)
+                    .h(px(44.))
+                    .mt(px(8.))
+                    .mx(px(-10.))
+                    .px(px(10.))
+                    .rounded(px(12.))
+                    .child(txt("Show the guide again", 15., 500, p.accent))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        (this.settings, this.guide) = (false, Some(0));
+                        cx.notify();
+                    })),
+            )
+            .child(txt(concat!("Lenny ", env!("CARGO_PKG_VERSION")), 12., 400, p.muted).mt(px(10.)));
+        div()
+            .absolute()
+            .inset_0()
+            .overflow_hidden()
+            .child(
+                div()
+                    .id("shade")
+                    .absolute()
+                    .inset_0()
+                    .bg(gpui_kit::black().opacity(0.55 * t.clamp(0., 1.)))
+                    .occlude()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.settings = false;
+                        cx.notify();
+                    })),
+            )
+            .child(sheet)
+            .into_any_element()
+    }
+
+    /// Three pages. The mark of the app is the picture on each: it opens into
+    /// a monitor, then closes into a phone, then into the frame of the code.
+    fn guide_page(
+        &mut self,
+        snap: &Snapshot,
+        shown: f32,
+        p: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let page = self.guide.unwrap_or(2);
+        let at = self.springs.to("page", page as f32, Motion::SCENE, window);
+        let ink = *p;
+        let h = f32::from(window.viewport_size().height);
+        let room = (h - 390.).clamp(90., 320.);
+        let art = canvas(
+            |_, _, _| (),
+            move |b, _, window, _| {
+                let s = f32::from(b.size.height);
+                let pc = (1. - at.abs()).clamp(0., 1.);
+                let phone = (1. - (at - 1.).abs()).clamp(0., 1.);
+                let u = s * 0.6 / 940.;
+                let (w, h) = (s * (0.62 + 0.42 * pc - 0.2 * phone), s * (0.62 + 0.02 * pc + 0.3 * phone));
+                let c = b.center();
+                let up = s * 0.06 * pc;
+                let frame = Bounds::new(point(c.x - px(w / 2.), c.y - px(h / 2. + up)), size(px(w), px(h)));
+                paint_mark(frame, 1. - 0.45 * pc - 0.45 * phone, u, ink.text, ink.accent, window);
+                if pc > 0.01 {
+                    let half = s * 0.18 * pc;
+                    let foot = Bounds::new(
+                        point(c.x - px(half), c.y + px(h / 2. - up + s * 0.09)),
+                        size(px(half * 2.), px(62. * u)),
+                    );
+                    window.paint_quad(fill(foot, ink.muted.opacity(pc)).corner_radii(px(31. * u)));
+                }
+            },
+        )
+        .w_full()
+        .h(px(room));
+
+        let missing = match &snap.camera {
+            CameraStatus::Missing { why, fix } => Some((why.clone(), fix.clone())),
+            _ => None,
+        };
+        let (head, body): (&str, String) = match page {
+            0 => (
+                "A real webcam, from your phone",
+                "Zoom, Teams, Discord, OBS and your browser find a camera with the name Lenny.".into(),
+            ),
+            1 => ("Get Lenny on your phone", "Install the Android app from the page with the latest version.".into()),
+            _ => match &missing {
+                Some((why, _)) => ("One thing to set up", why.clone()),
+                None => (
+                    "Ready when you are",
+                    "Next you see a code. Scan it with Lenny on your phone, and you are live.".into(),
+                ),
+            },
+        };
+        let extra: AnyElement = match page {
+            1 => tap(row(), "open", "Open the download page", transparent_black(), p)
+                .h(px(40.))
+                .px(px(16.))
+                .rounded_full()
+                .child(txt("Open the download page", 15., 500, p.accent))
+                .on_click(|_, _, cx| cx.open_url(DOWNLOAD))
+                .into_any_element(),
+            2 if missing.as_ref().is_some_and(|m| m.1.is_some()) => {
+                row().h(px(40.)).child(self.fix_button(missing.and_then(|m| m.1), p, cx)).into_any_element()
+            }
+            _ => div().h(px(40.)).into_any_element(),
+        };
+        let dots: Vec<Div> = (0..3)
+            .map(|i| {
+                let on = (1. - (at - i as f32).abs()).clamp(0., 1.);
+                div().h(px(8.)).w(px(8. + 16. * on)).rounded_full().bg(if on > 0.5 { p.accent } else { p.border })
+            })
+            .collect();
+        let go = |to: Option<usize>| {
+            move |this: &mut Lenny, _: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut Context<Lenny>| {
+                this.guide = to;
+                if to.is_none() {
+                    this.prefs.guided = true;
+                    this.save();
+                }
+                cx.notify();
+            }
+        };
+        col()
+            .absolute()
+            .top(px(crate::app::BAR))
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .items_center()
+            .justify_center()
+            .bg(p.page)
+            .opacity(shown.clamp(0., 1.))
+            .occlude()
+            .child(art)
+            .child(title(head, 27., p.text).mt(px(20.)).px(px(20.)).text_center())
+            .child(txt(body, 16., 400, p.muted).mt(px(6.)).px(px(20.)).max_w(px(460.)).min_h(px(48.)).text_center())
+            .child(extra)
+            .child(row().gap(px(6.)).my(px(18.)).children(dots))
+            .child(
+                row()
+                    .gap(px(10.))
+                    .when(page > 0, |el| {
+                        el.child(
+                            button("before", "Back", false, p).on_click(cx.listener(go(Some(page.saturating_sub(1))))),
+                        )
+                    })
+                    .child(if page < 2 {
+                        button("next", "Next", true, p).on_click(cx.listener(go(Some(page + 1))))
+                    } else {
+                        button("start", "Start", true, p).on_click(cx.listener(go(None)))
+                    }),
+            )
+            .into_any_element()
+    }
+}

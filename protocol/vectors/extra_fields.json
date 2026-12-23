@@ -1,4 +1,6 @@
 [
+  {"got":{"t":"bye","reason":"from_the_future"},"same_as":{"t":"bye","reason":"unknown"}},
+  {"got":{"t":"welcome","proto":2,"name":"Desk","app":"9","session":"b","codecs":["av9","h264"]},"same_as":{"t":"welcome","proto":2,"name":"Desk","app":"9","session":"b","codecs":["h264"]}},
   {"got":{"t":"ping","t1":5,"new":{"a":[1]}},"same_as":{"t":"ping","t1":5}},
   {"got":{"t":"keyframe","why":"new"},"same_as":{"t":"keyframe"}},
   {"got":{"t":"set","req":2,"mirror":true,"sharpness":3},"same_as":{"t":"set","req":2,"mirror":true}}

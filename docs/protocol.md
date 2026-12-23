@@ -35,14 +35,18 @@ Fingerprint and token are base64url without padding. The token is random, works 
     caps, state, status, phone ->
 
 A refused phone gets `bye` with the reason. After `closing`, or no reason at all, the phone connects again: at once,
-then after 250 ms, 500 ms, 1 s and then every 2 s. After every other reason it stops.
+then after 250 ms, 500 ms, 1 s and then every 2 s. After `user`, `version`, `denied`, `expired`
+and `busy` it stops. An unknown reason counts as none.
+
+A phone that comes back with its secret replaces its own old connection. So it can come back at once after a break, or
+move from Wi-Fi to a cable. `busy` means another phone.
 
 ## Rules
 
 - The phone owns the camera state. `set` asks for a change, `state` is what the camera does. Both screens draw `state`.
 - `state.ack` is the last `set` in it, so a slider does not jump back while newer changes are on the way.
-- Unknown messages and fields are skipped. `proto` must be equal on both sides, or `bye` with `version`.
+- Unknown messages, fields and codecs are skipped. `proto` must be equal on both sides, or `bye` with `version`.
 - The computer sends `ping` each second. 3 seconds without any byte: the link is dead.
 - `seq` counts encoded frames. After a gap the computer waits for a keyframe, and asks for one after 300 ms.
-- The computer sends `got` every 100 ms. When frames wait for more than 150 ms, the phone drops them all, sends a
+- The computer sends `got` every 100 ms, with the delay up to the decoded picture. When frames wait for more than 150 ms, the phone drops them all, sends a
   keyframe and lowers the bitrate.
