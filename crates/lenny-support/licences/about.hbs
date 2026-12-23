@@ -1,0 +1,13 @@
+Lenny is built from these Rust libraries, under these licences.
+{{#each licenses}}
+
+------------------------------------------------------------------------
+{{{name}}} ({{{id}}})
+
+Used by:
+{{#each used_by}}
+- {{{crate.name}}} {{{crate.version}}}
+{{/each}}
+
+{{{text}}}
+{{/each}}

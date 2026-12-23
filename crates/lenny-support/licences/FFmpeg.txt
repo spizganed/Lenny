@@ -1,0 +1,15 @@
+Lenny decodes video with FFmpeg (https://ffmpeg.org), GPL version 2 or later.
+
+The packages use the FFmpeg build of nyxov, revision 9.1-r3. It also holds
+x264, dav1d, SVT-AV1, Opus and nv-codec-headers, on Windows also the AMF
+headers and libvpl. Their licences and BUILDINFO, with the versions and the
+configure line, are in the folder "ffmpeg" next to this file or in the
+documentation folder of the package. The AUR package lenny-git uses the
+FFmpeg of the system.
+
+The complete source of this build, with the build script, is at
+https://github.com/spizganed/nyxov/releases/tag/deps-nyxov-ffmpeg-9.1-r3
+  nyxov-ffmpeg-9.1-r3-linux-x86_64-source.tar.xz
+  nyxov-ffmpeg-9.1-r3-windows-x86_64-source.tar.xz
+If the link stops working, open an issue at
+https://github.com/spizganed/Lenny/issues
