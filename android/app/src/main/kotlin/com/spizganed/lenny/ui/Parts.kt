@@ -244,7 +244,7 @@ fun Dial(
         }
     }
     // The value also changes from outside: from the PC, or a reset to Auto.
-    LaunchedEffect(index) {
+    LaunchedEffect(index, held) {
         if (!held && index != last) {
             last = index
             at.animateTo(index.toFloat(), Motion.part())

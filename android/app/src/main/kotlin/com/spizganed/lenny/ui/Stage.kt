@@ -1,8 +1,11 @@
 package com.spizganed.lenny.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.AndroidEmbeddedExternalSurface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -13,6 +16,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,6 +44,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.spizganed.lenny.App
 import com.spizganed.lenny.Camera
+import com.spizganed.lenny.Side
+import com.spizganed.lenny.toFrame
+import com.spizganed.lenny.upright
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -47,7 +54,8 @@ import kotlin.math.roundToInt
 
 /** The picture: it fills its box, and pinch, tap and slide work right on it. */
 @Composable
-fun Stage(app: App, allowed: Boolean, scene: Boolean, live: Boolean, modifier: Modifier = Modifier) {
+fun Stage(app: App, allowed: Boolean, live: Boolean, modifier: Modifier = Modifier) {
+    val scene = app.scene
     val camera = app.camera
     val shown by animateFloatAsState(if (camera.showing || scene) 1f else 0f, Motion.scene(), label = "picture")
 
@@ -63,7 +71,7 @@ fun Stage(app: App, allowed: Boolean, scene: Boolean, live: Boolean, modifier: M
         val h = if (wide) maxWidth / aspect else maxHeight
 
         Box(
-            Modifier.requiredSize(w, h).gestures(app, live),
+            Modifier.requiredSize(w, h).gestures(app, live, rotation),
             Alignment.Center,
         ) {
             val picture = Modifier
@@ -80,23 +88,26 @@ fun Stage(app: App, allowed: Boolean, scene: Boolean, live: Boolean, modifier: M
                 scene -> TestPicture(picture)
                 allowed -> AndroidEmbeddedExternalSurface(picture, surfaceSize = IntSize(Camera.PREVIEW.width, Camera.PREVIEW.height)) {
                     onSurface { surface, _, _ ->
-                        camera.start(surface)
+                        camera.preview(surface)
                         try {
                             awaitCancellation()
                         } finally {
-                            camera.stop()
+                            camera.preview(null)
                         }
                     }
                 }
             }
             if (app.grid) Grid()
-            FocusMark(app)
+            FocusMark(app, rotation)
         }
     }
 }
 
-private fun Modifier.gestures(app: App, live: Boolean) = this.then(
-    if (!live) Modifier else Modifier.pointerInput(app.camera.side) {
+/** Quarters clockwise from the frame to the picture on this screen. */
+private fun Side.turns(rotation: Int) = orientation / 90 + if (front) rotation else -rotation
+
+private fun Modifier.gestures(app: App, live: Boolean, rotation: Int) = this.then(
+    if (!live) Modifier else Modifier.pointerInput(app.camera.side, rotation) {
         val side = app.camera.side ?: return@pointerInput
         val slop = viewConfiguration.touchSlop
         awaitEachGesture {
@@ -131,7 +142,8 @@ private fun Modifier.gestures(app: App, live: Boolean) = this.then(
                 if (event.changes.none { it.pressed }) break
             }
             if (!pinch && !sliding) {
-                app.control { copy(point = Offset(down.position.x / size.width, down.position.y / size.height), focus = null, ev = 0) }
+                val spot = Offset(down.position.x / size.width, down.position.y / size.height)
+                app.control { copy(point = spot.toFrame(side.turns(rotation), side.front), focus = null, ev = 0) }
             }
         }
     },
@@ -148,8 +160,8 @@ private fun Grid() = Canvas(Modifier.fillMaxSize()) {
 
 /** The corners of the logo close around the point, then step back. Next to them: the brightness. */
 @Composable
-private fun FocusMark(app: App) {
-    val point = app.controls.point
+private fun FocusMark(app: App, rotation: Int) {
+    val point = app.controls.point?.let { p -> app.camera.side?.let { p.upright(it.turns(rotation), it.front) } }
     var last by remember { mutableStateOf(Offset(0.5f, 0.5f)) }
     if (point != null) last = point
     val grip = remember { Animatable(1f) }
@@ -195,6 +207,22 @@ private fun FocusMark(app: App) {
             val half = 44.dp.toPx()
             drawLine(Color.White, Offset(x, c.y - half), Offset(x, c.y + half), line, StrokeCap.Round, alpha = a * 0.4f)
             drawCircle(Color.White, 6.dp.toPx(), Offset(x, c.y - half * evAt), alpha = a)
+        }
+    }
+}
+
+/** The corners of the logo wait for the code of the computer. */
+@Composable
+fun ScanFrame(on: Boolean) = AnimatedVisibility(on, enter = fadeIn(tween(200)), exit = fadeOut(tween(160))) {
+    val grip = remember { Animatable(1.25f) }
+    LaunchedEffect(Unit) { grip.animateTo(1f, Motion.scene()) }
+    Box(Modifier.fillMaxSize(), Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val s = minOf(size.width, size.height) * 0.62f * grip.value
+            mark(OnStage, Size(s, s), ring = 0f, u = 5.dp.toPx() / 62f)
+        }
+        Bar(Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)) {
+            Txt("Point at the code on your PC", Type.small, Modifier.padding(16.dp, 10.dp), OnStage.text)
         }
     }
 }

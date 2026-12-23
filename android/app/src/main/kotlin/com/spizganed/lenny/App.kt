@@ -1,45 +1,87 @@
 package com.spizganed.lenny
 
+import android.app.Application
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import android.view.OrientationEventListener
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.core.content.edit
 import com.spizganed.lenny.ui.Theme
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.random.Random
-
-data class Computer(val name: String, val via: String, val cable: Boolean = false)
-
-/** What matters more. The engine picks the best that phone, link and PC can do. */
-enum class Quality(val label: String, val about: String, val picture: String, val mbits: Int, val delay: Int) {
-    Fast("Fast", "The lowest delay, also on weak Wi-Fi", "1280 × 720", 5, 15),
-    Balanced("Balanced", "Sharp and quick. Right for calls", "1920 × 1080", 10, 22),
-    Best("Best", "The finest picture, a little more delay", "3840 × 2160", 35, 38),
-}
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import java.io.IOException
+import java.util.UUID
+import kotlin.math.abs
 
 sealed interface Link {
     data object Off : Link
-    data class Connecting(val to: Computer) : Link
-    data class Live(val to: Computer) : Link
+    /** [asked]: the user has to allow the phone on the PC. */
+    data class Connecting(val to: Computer, val asked: Boolean = false) : Link
+    /** [lost]: it was live, and comes back by itself. */
+    data class Live(val to: Computer, val lost: Boolean = false) : Link
 }
 
-/** What the screens draw. */
-class App(context: Context, private val scope: CoroutineScope) {
+class Lenny : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        Journal.start(this)
+    }
+
+    /** One for the process: the screen comes and goes, the stream stays. */
+    val app by lazy { App(this) }
+}
+
+/** What the screens draw, and what the PC is told. Main thread only. */
+class App(private val context: Context) {
+    private val scope = MainScope()
     private val prefs = context.getSharedPreferences("lenny", Context.MODE_PRIVATE)
-    val camera = Camera(context)
+    private val measured = Measured(context)
+    private val networks = Networks(context)
+    val camera = Camera(context, measured)
+    val stream = Stream(scope, camera, measured, changed = ::tell, notice = ::notice)
 
     var controls by mutableStateOf(Controls())
         private set
-    var link by mutableStateOf<Link>(Link.Off)
-        private set
+    private var linkState by mutableStateOf<Link>(Link.Off)
+    var link
+        get() = linkState
+        private set(v) {
+            linkState = v
+            LiveService.show(context, v)
+            look()
+        }
+    /** Camera to PC, in milliseconds. */
     var latency by mutableIntStateOf(0)
         private set
     var computers by mutableStateOf(emptyList<Computer>())
+        private set
+    /** Why the last try to connect failed. */
+    var problem by mutableStateOf<String?>(null)
+        private set
+    /** Something changed by itself while live. */
+    var note by mutableStateOf<String?>(null)
+        private set
+    /** The camera looks for the QR code of a PC. */
+    var scanning by mutableStateOf(false)
+        private set
+    var scene by mutableStateOf(false)
         private set
 
     private var themeState by mutableStateOf(Theme.entries.getOrElse(prefs.getInt("theme", 0)) { Theme.Oled })
@@ -64,15 +106,40 @@ class App(context: Context, private val scope: CoroutineScope) {
             idleState = v
             prefs.edit { putBoolean("idle", v) }
         }
+    private var lockState by mutableStateOf(false)
     /** Keep the picture as it is now while the phone moves. Off again at the next start. */
-    var lockTurn by mutableStateOf(false)
+    var lockTurn
+        get() = lockState
+        set(v) {
+            lockState = v
+            if (!v) turn = held
+            tell()
+        }
+    private var mirrorState by mutableStateOf(prefs.getBoolean("mirror", false))
+    /** For the computer. The preview of the front camera is always a mirror. */
+    var mirror
+        get() = mirrorState
+        set(v) {
+            mirrorState = v
+            prefs.edit { putBoolean("mirror", v) }
+            tell()
+        }
+    private var rotateState by mutableIntStateOf(prefs.getInt("rotate", 0))
+    /** Degrees clockwise on top of the right way up, for mounts that fool the sensor. */
+    var rotate
+        get() = rotateState
+        set(v) {
+            rotateState = v.mod(360) / 90 * 90
+            prefs.edit { putInt("rotate", rotateState) }
+            tell()
+        }
     private var qualityState by mutableStateOf(Quality.entries.getOrElse(prefs.getInt("quality", 1)) { Quality.Balanced })
     var quality
         get() = qualityState
         set(v) {
             qualityState = v
             prefs.edit { putInt("quality", v.ordinal) }
-            if (latency > 0) latency = v.delay
+            stream.pick(v)
         }
     private var guideState by mutableStateOf(!prefs.getBoolean("guided", false))
     /** The first start. */
@@ -90,45 +157,432 @@ class App(context: Context, private val scope: CoroutineScope) {
             prefs.edit { putBoolean("hinted", !v) }
         }
 
+    init {
+        stream.pick(quality)
+        context.getSystemService(PowerManager::class.java).addThermalStatusListener {
+            phone = phone.copy(thermal = it)
+            stream.heat(it)
+        }
+        context.registerReceiver(object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, 0) * 100 / i.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+                phone = phone.copy(battery = level, charging = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0)
+            }
+        }, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+    }
+
+    // ---- Camera ----
+
     fun control(change: Controls.() -> Controls) {
         controls = controls.change()
         camera.apply(controls)
+        tell()
     }
 
     fun flip() {
         camera.flip()
-        controls = Controls()
-        camera.apply(controls)
+        moved()
     }
 
-    // The connection is a stand-in until the engine exists: two made-up
-    // computers, so that the screens and their motion can be tried.
-    private var job: Job? = null
+    fun use(side: Side) {
+        camera.use(side)
+        moved()
+    }
 
-    fun search() = scope.launch {
-        computers = emptyList()
-        delay(1100)
-        computers = listOf(Computer("Demo PC", "Wi-Fi"))
-        delay(500)
-        computers = computers + Computer("Demo laptop", "USB", cable = true)
+    private fun moved() {
+        controls = Controls(zoom = camera.side?.factor ?: 1f)
+        camera.apply(controls)
+        stream.apply()
+        tell()
+    }
+
+    /** The screen of the app is there. */
+    var visible = false
+        set(v) {
+            field = v
+            if (!v) scanning = false
+            show()
+            look()
+        }
+    /** The black screen: the preview costs heat and nobody sees it. */
+    var dark by mutableStateOf(false)
+        private set
+
+    fun dark(on: Boolean) {
+        dark = on
+        show()
+    }
+
+    private fun show() {
+        camera.visible(visible && !dark)
+        if (visible || link != Link.Off) turns.enable() else turns.disable()
+        scan(scanning)
+    }
+
+    /** From now on a drawn picture in place of the camera. For tests only. */
+    fun scene() {
+        scene = true
+        camera.scene()
+    }
+
+    // ---- Which way is up ----
+
+    /** Quarters clockwise that the phone is turned, by its sensor. Android's own rotation can be locked or belong to another app. */
+    private var turn = 0
+        set(v) {
+            field = v
+            tell()
+        }
+    /** The way it is held now, also while [lockTurn] holds [turn]. */
+    private var held = 0
+    private var turning: Job? = null
+    private val turns = object : OrientationEventListener(context) {
+        private var next = 0
+        override fun onOrientationChanged(degrees: Int) {
+            if (degrees == ORIENTATION_UNKNOWN) return // flat on a table
+            val near = (degrees + 45) / 90 % 4
+            val off = abs((degrees - near * 90 + 180).mod(360) - 180)
+            if (near == next || off > 30) return
+            next = near
+            turning?.cancel()
+            turning = scope.launch {
+                delay(400) // on the way to another side
+                held = near
+                if (!lockTurn) turn = near
+            }
+        }
+    }
+
+    // ---- QR code ----
+
+    private var scanner: Scanner? = null
+
+    fun scan(on: Boolean) {
+        scanning = on
+        if (on) problem = null
+        val running = scanner
+        if (on == (running != null)) return
+        if (on) {
+            val s = Scanner { text ->
+                try {
+                    Computer.parse(text)?.let(::connect)
+                } catch (e: Failed) {
+                    scan(false)
+                    problem = e.why.text
+                }
+            }
+            scanner = s
+            camera.feed(Feed(s.surface))
+        } else {
+            scanner = null
+            camera.feed(null) { running?.close() }
+        }
+    }
+
+    // ---- Finding computers ----
+
+    private var looking: Job? = null
+
+    /** Searches only while somebody waits for it. */
+    private fun look() {
+        val need = visible && link is Link.Off || (link as? Link.Live)?.lost == true
+        if (need) {
+            if (looking == null) looking = scope.launch { search() }
+        } else {
+            looking?.cancel()
+            looking = null
+        }
+    }
+
+    private suspend fun search() {
+        val seen = LinkedHashMap<String, Pair<Computer, Long>>()
+        while (true) {
+            val found = coroutineScope {
+                val cable = async(Dispatchers.IO) { networks.cable() }
+                val near = withContext(Dispatchers.IO) { networks.search() }
+                near + listOfNotNull(cable.await()?.let { Computer("", listOf(Computer.LOOPBACK), fingerprint = it) })
+            }
+            val now = System.nanoTime() / 1_000_000
+            for ((print, same) in found.groupBy { it.fingerprint!! }) {
+                val name = same.firstOrNull { it.name != "" }?.name ?: known().find { it.fingerprint == print }?.name ?: "Computer on the cable"
+                // The cable first: it has the lowest delay.
+                val hosts = same.flatMap { it.hosts }.distinct().sortedByDescending { it == Computer.LOOPBACK }
+                seen[print] = Computer(name, hosts, same.first().port, print) to now
+            }
+            seen.values.removeAll { now - it.second > 7000 }
+            computers = seen.values.map { it.first }
+            delay(1500)
+        }
+    }
+
+    /** Computers that this phone is paired with. */
+    private fun known(): List<Computer> = try {
+        Json.decodeFromString(prefs.getString("computers", null) ?: "[]")
+    } catch (_: IllegalArgumentException) {
+        emptyList()
+    }
+
+    private fun remember(pc: Computer) =
+        prefs.edit { putString("computers", Json.encodeToString(known().filterNot { it.same(pc) } + listOfNotNull(pc.takeIf { it.secret != null }))) }
+
+    // ---- The link ----
+
+    private var job: Job? = null
+    private var connection: Connection? = null
+    /** The link was closed to come back over USB. */
+    private var toCable = false
+
+    /** An address typed by hand, or a pasted link. */
+    fun connect(text: String) = try {
+        connect(Computer.typed(text))
+    } catch (e: Failed) {
+        problem = e.why.text
     }
 
     fun connect(to: Computer) {
-        job?.cancel()
+        disconnect()
+        scan(false)
+        problem = null
+        note = null
+        latency = 0
+        toCable = false
         link = Link.Connecting(to)
         job = scope.launch {
-            delay(1300)
-            latency = quality.delay
-            link = Link.Live(to)
-            while (true) {
-                delay(1000)
-                latency = quality.delay - (if (to.cable) 8 else 0) + Random.nextInt(5)
-            }
+            val why = hold(to)
+            problem = why.text
+            stop()
         }
     }
 
     fun disconnect() {
         job?.cancel()
+        connection?.let {
+            it.end()
+            // When the goodbye does not get through.
+            scope.launch {
+                delay(500)
+                it.close()
+            }
+        }
+        if (link !is Link.Off) stop()
+    }
+
+    private fun stop() {
+        job = null
+        connection = null
+        stream.stop()
+        controls = controls.copy(torch = false)
+        camera.apply(controls)
         link = Link.Off
+        show()
+    }
+
+    /** Stays connected until somebody ends it, and says why it ended. */
+    private suspend fun hold(first: Computer): Why {
+        var pc = first
+        var live = false
+        var tries = 0
+        while (true) {
+            val c = Connection(pc, networks::reach)
+            connection = c
+            val why = try {
+                val welcome = withContext(Dispatchers.IO) {
+                    c.open(::hello) { scope.launch { if (connection === c) link = Link.Connecting(pc, asked = true) } }
+                }
+                pc = c.found
+                remember(pc)
+                live = true
+                tries = 0
+                talk(c, welcome)
+            } catch (e: Failed) {
+                e.why
+            } catch (e: IOException) {
+                Journal.add("link: ${e.javaClass.simpleName}")
+                Why.Lost
+            } finally {
+                c.close()
+                if (connection === c) stream.detach()
+            }
+            Journal.add("link ended: $why${if (toCable) ", over to the cable" else ""}")
+            if (toCable) {
+                toCable = false
+                pc = pc.copy(hosts = (listOf(Computer.LOOPBACK) + pc.hosts).distinct())
+                continue
+            }
+            when (why) {
+                Why.Denied -> { // The PC forgot this phone: ask again next time.
+                    remember(pc.copy(secret = null))
+                    return why
+                }
+                Why.User, Why.Version, Why.Expired, Why.Busy -> return why
+                else -> if (!live) return why
+            }
+            link = Link.Live(pc, lost = true)
+            delay(BACKOFF[tries.coerceAtMost(BACKOFF.size - 1)])
+            // The camera and the encoder wait for a short gap only.
+            if (++tries == 6) stream.stop()
+            // It may have another address now.
+            computers.find { it.same(pc) }?.let { pc = pc.copy(hosts = (it.hosts + pc.hosts).distinct(), port = it.port) }
+        }
+    }
+
+    private fun hello(pc: Computer) = Message.Hello(
+        PROTOCOL,
+        prefs.getString("id", null) ?: UUID.randomUUID().toString().also { prefs.edit { putString("id", it) } },
+        Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL,
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty(),
+        pc.token,
+        known().find { it.same(pc) }?.secret,
+    )
+
+    /** Until the link ends, which throws. */
+    private suspend fun talk(c: Connection, welcome: Message.Welcome): Nothing = coroutineScope {
+        val video = withContext(Dispatchers.IO) { c.video(welcome.session) }
+        ack = 0
+        told = null
+        toldHealth = null
+        c.send(Message.Caps(camera.sides.map { it.info(stream.modes(it)) }))
+        link = Link.Live(c.found)
+        turns.enable()
+        val cable = c.found.hosts.first() == Computer.LOOPBACK
+        Journal.add("live over ${if (cable) "USB" else "the network"}, PC ${welcome.app} reads ${welcome.codecs}")
+        stream.attach(video, welcome.codecs.mapNotNull { name -> Codec.entries.find { it.name.lowercase() == name } }, cable, c::close)
+        tell()
+        c.send(phone)
+        launch {
+            while (true) { // What the camera does on Auto, and if another app took it.
+                delay(500)
+                tell()
+            }
+        }
+        if (!cable) launch {
+            while (true) {
+                delay(3000)
+                // Charging: a cable may be there.
+                if (phone.charging && withContext(Dispatchers.IO) { networks.cable() } == c.found.fingerprint) {
+                    toCable = true
+                    c.close()
+                }
+            }
+        }
+        withContext(Dispatchers.IO) {
+            while (true) {
+                val m = c.read()
+                // Here and not on the main thread: the PC sets its clock by the time this takes.
+                if (m is Message.Ping) c.send(Message.Pong(m.t1, System.nanoTime() / 1000))
+                else withContext(Dispatchers.Main) { on(m) }
+            }
+        }
+        error("unreachable")
+    }
+
+    private fun on(m: Message) {
+        when (m) {
+            is Message.Got -> {
+                stream.got(m.seq, m.delayMs)
+                latency = m.delayMs
+            }
+            is Message.Keyframe -> stream.keyframe()
+            is Message.Set -> set(m)
+            else -> {}
+        }
+    }
+
+    private fun set(m: Message.Set) {
+        m.camera?.let { id -> camera.sides.find { it.id == id && it !== camera.side }?.let(::use) }
+        camera.side?.let { side ->
+            var c = if (m.reset) Controls(zoom = controls.zoom) else controls
+            m.zoom?.takeIf { it.isFinite() }?.let { c = c.copy(zoom = it.toFloat().coerceIn(side.zoom)) }
+            for ((id, v) in m.controls) c = c.with(side, id, v, camera.iso, camera.shutter)
+            m.point?.takeIf { side.tapFocus && it.x in 0.0..1.0 && it.y in 0.0..1.0 }?.let {
+                c = c.copy(point = Offset(it.x.toFloat(), it.y.toFloat()).toFrame(stream.rotation, mirror), focus = null)
+            }
+            if (c != controls) control { c }
+        }
+        m.mirror?.let { mirror = it }
+        m.rotate?.let { rotate = it }
+        m.lockTurn?.let { lockTurn = it }
+        m.quality?.let { quality = it }
+        m.mode?.let { stream.pick(it) }
+        ack = m.req
+        tell()
+    }
+
+    // ---- What the PC is told ----
+
+    private var ack = 0
+    private var told: Message.State? = null
+    private var toldHealth: Health? = null
+    private var phone = Message.Phone(0, false, 0)
+        set(v) {
+            if (v != field && link is Link.Live) connection?.send(v)
+            field = v
+        }
+
+    /** Sends the state when it is another than the last one. */
+    private fun tell() {
+        val side = camera.side ?: return
+        stream.rotation = ((side.orientation / 90 + (if (side.front) -turn else turn)) + rotate / 90).mod(4)
+        stream.mirror = mirror
+        val c = connection?.takeIf { (link as? Link.Live)?.lost == false } ?: return
+        val health = if (stream.tooHot) Health.TooHot else camera.health
+        if (health != toldHealth) c.send(Message.Status(health))
+        toldHealth = health
+        val state = Message.State(
+            ack = ack,
+            camera = side.id,
+            quality = stream.quality,
+            mode = stream.mode,
+            codec = stream.codec,
+            kbps = stream.kbps,
+            zoom = Math.round(controls.zoom * 1000.0) / 1000.0,
+            pan = Point(0.5, 0.5),
+            point = controls.point?.upright(stream.rotation, mirror)?.let { Point(it.x.toDouble(), it.y.toDouble()) },
+            controls = side.values(controls, camera.iso, camera.shutter, camera.focus),
+            off = controls.off(stream.fast),
+            mirror = mirror,
+            rotate = rotate,
+            lockTurn = lockTurn,
+        )
+        if (state != told) c.send(state)
+        told = state
+    }
+
+    private var noting: Job? = null
+
+    private fun notice(code: String, text: String) {
+        if (link is Link.Live) connection?.send(Message.Notice(code, text))
+        note = text
+        Journal.add("notice $code: $text")
+        noting?.cancel()
+        noting = scope.launch {
+            delay(6000)
+            note = null
+        }
+    }
+
+    /** For an issue on GitHub. Without addresses, names of computers and keys. */
+    fun report(): String {
+        val private = known() + computers + listOfNotNull((link as? Link.Live)?.to, (link as? Link.Connecting)?.to)
+        val state = when (val l = link) {
+            is Link.Live -> "${if (l.lost) "lost" else "live"} over ${if (l.to.hosts.first() == Computer.LOOPBACK) "USB" else "the network"}, $latency ms"
+            is Link.Connecting -> "connecting"
+            Link.Off -> "off"
+        }
+        val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        return """
+            |Lenny $version, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}
+            |${Build.DISPLAY}
+            |Link: $state
+            |Camera: ${camera.side?.id}, ${camera.health}, thermal ${phone.thermal}
+            |Stream: ${stream.mode.label} ${stream.codec}, ${stream.kbps} kbit/s, ${if (stream.fast) "high speed" else "normal"}, quality ${stream.quality}, encoder ${stream.encoderName}
+            |
+            |${camera.report().replace("\n", "\n|")}
+            |
+        """.trimMargin() + "\n" + Journal.text(private.map { it.name } + private.mapNotNull { it.secret } + private.mapNotNull { it.fingerprint })
+    }
+
+    private companion object {
+        val BACKOFF = longArrayOf(0, 250, 500, 1000, 2000)
     }
 }
