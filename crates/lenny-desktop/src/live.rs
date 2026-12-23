@@ -46,9 +46,15 @@ impl Lenny {
                 },
             ))
         });
-        let tools: Vec<Tool> =
-            camera.controls.iter().filter(|c| c.id != "torch").filter_map(|c| tool(c, &state)).collect();
-        let changed = tools.iter().any(|t| !t.auto);
+        // The presets are points on the scale of the colour temperature: one of the two is enough.
+        let kelvin = camera.controls.iter().any(|c| c.id == "kelvin");
+        let tools: Vec<Tool> = camera
+            .controls
+            .iter()
+            .filter(|c| c.id != "torch" && !(kelvin && c.id == "white"))
+            .filter_map(|c| tool(c, &state))
+            .collect();
+        let changed = tools.iter().any(|t| !t.auto && !t.toggle);
 
         // The lenses are stops of one zoom.
         let zoom = state.zoom;

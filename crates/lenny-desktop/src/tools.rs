@@ -82,6 +82,9 @@ pub fn tool(c: &Control, state: &State) -> Option<Tool> {
     let auto = (now.auto || rest) && !held;
     let shown = if held {
         "Point".into()
+    } else if matches!(c.kind, Kind::Toggle) {
+        // "On" alone does not say what is on.
+        c.label.clone().into()
     } else if now.auto && c.id != "ev" {
         "Auto".into()
     } else {
@@ -89,7 +92,7 @@ pub fn tool(c: &Control, state: &State) -> Option<Tool> {
     };
     Some(Tool {
         id: c.id.clone(),
-        name: c.label.clone().into(),
+        name: if c.id == "kelvin" { "Colour".into() } else { c.label.clone().into() },
         icon: match c.id.as_str() {
             "ev" => assets::SUN,
             "iso" => assets::APERTURE,
@@ -105,6 +108,7 @@ pub fn tool(c: &Control, state: &State) -> Option<Tool> {
         shown,
         off: state.off.contains(&c.id),
         has_auto: c.auto,
+        toggle: matches!(c.kind, Kind::Toggle),
     })
 }
 
