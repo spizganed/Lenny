@@ -18,6 +18,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, px, size};
 
 fn main() {
+    // First: the engine starts this program again to try a GPU decoder, which may crash.
+    lenny_engine::decoder_test();
     let demo = std::env::args().find_map(|a| a.strip_prefix("--demo").map(|k| k.trim_start_matches('=').to_string()));
     let dir = match &demo {
         // A demo must not touch the real settings.
@@ -32,7 +34,18 @@ fn main() {
             // Full: a wake is on its way already.
             let _ = tx.try_send(());
         });
-        let engine = demo::Demo::start(demo.as_deref().unwrap_or("wait"), wake);
+        let engine = match &demo {
+            Some(kind) => demo::Demo::start(kind, wake),
+            None => lenny_engine::start(
+                lenny_engine::Config {
+                    data_dir: dir.clone(),
+                    name: computer_name(),
+                    app_version: env!("CARGO_PKG_VERSION").into(),
+                    port: lenny_proto::PORT,
+                },
+                wake,
+            ),
+        };
         // `LENNY_SIZE=800x600`, for pictures of the window.
         let (w, h) = std::env::var("LENNY_SIZE")
             .ok()
@@ -63,4 +76,8 @@ fn main() {
         })
         .detach();
     });
+}
+
+fn computer_name() -> String {
+    gethostname::gethostname().into_string().ok().filter(|n| !n.is_empty()).unwrap_or_else(|| "Computer".into())
 }

@@ -24,6 +24,10 @@ debug = "line-tables-only"
 debug = false
 opt-level = 2
 
+# Turns and copies every frame, too slow without.
+[profile.dev.package.lenny-engine]
+opt-level = 3
+
 [profile.release]
 lto = "fat"
 codegen-units = 1

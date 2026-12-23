@@ -13,9 +13,11 @@ path = "src/main.rs"
 
 [dependencies]
 lenny-engine = { path = "../lenny-engine" }
+lenny-proto = { path = "../lenny-proto" }
 # The versions and the engine of nyxov, with its backported fixes (workspace Cargo.toml).
 gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-fast", "component", "assets"] }
 async-channel = "2"
+gethostname = "1.1"
 log = "0.4"
 qrcode = { version = "0.14", default-features = false }
 serde = { version = "1", features = ["derive"] }
