@@ -140,8 +140,11 @@ pub fn feed_camera(shared: &Shared, mut open: OpenCamera) {
         next_try = Instant::now() + RETRY;
         let format = Format { w: output.w, h: output.h, fps: output.fps };
         let status = match open(format) {
-            Ok(camera) => {
-                show(shared, CameraStatus::Ready);
+            Ok(mut camera) => {
+                if let Some(e) = camera.problem() {
+                    log::warn!("only some apps see the camera: {e}");
+                }
+                show(shared, working(&mut *camera));
                 match feed(shared, camera, format) {
                     Ok(()) => {
                         // Another format, or the end.
@@ -167,6 +170,16 @@ fn status(e: Error) -> CameraStatus {
     match e {
         Error::Missing { why, fix } => CameraStatus::Missing { why, fix },
         Error::Failed(why) => CameraStatus::Missing { why, fix: None },
+    }
+}
+
+fn working(camera: &mut dyn Camera) -> CameraStatus {
+    let in_use = camera.in_use();
+    match camera.problem() {
+        // Some apps already see it. The user can help the others.
+        Some(e @ Error::Missing { .. }) if !in_use => status(e.clone()),
+        _ if in_use => CameraStatus::InUse,
+        _ => CameraStatus::Ready,
     }
 }
 
@@ -202,8 +215,10 @@ fn feed(shared: &Shared, mut camera: Box<dyn Camera>, format: Format) -> Result<
                 }
                 wanted = wait_news(shared, wanted, wait);
             }
-            // The camera is open, there is nothing to look for.
-            wanted.check = false;
+            if std::mem::take(&mut wanted.check) && camera.problem().is_some() && !camera.in_use() {
+                // Open it again, with the part that was missing.
+                return Ok(());
+            }
             glide.aim(wanted.crop, Instant::now());
             (wanted.shot.clone(), wanted.output.fit)
         };
@@ -231,7 +246,7 @@ fn feed(shared: &Shared, mut camera: Box<dyn Camera>, format: Format) -> Result<
         pace.done(Instant::now());
         if look <= now {
             look = now + Duration::from_millis(500);
-            let status = if camera.in_use() { CameraStatus::InUse } else { CameraStatus::Ready };
+            let status = working(&mut *camera);
             if shared.snapshot().camera != status {
                 show(shared, status);
             }

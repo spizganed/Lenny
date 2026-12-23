@@ -184,7 +184,7 @@ impl Lenny {
             .rounded(px(18.))
             .when(t.off, |el| el.opacity(0.35))
             .child(icon(t.icon, 21., tint))
-            .child(txt(label, 11., 500, tint))
+            .child(txt(label, 11., 500, tint).whitespace_nowrap())
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.open = if on || t.off { None } else { Some(id.clone()) };
                 cx.notify();
