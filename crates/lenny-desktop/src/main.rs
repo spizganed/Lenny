@@ -2,6 +2,7 @@
 
 mod app;
 mod assets;
+mod background;
 mod connect;
 mod demo;
 mod live;
@@ -12,10 +13,14 @@ mod prefs;
 mod stage;
 mod tools;
 
+use std::path::Path;
 use std::sync::Arc;
 
+use async_channel::Receiver;
+use background::Ask;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, px, size};
+use lenny_engine::Engine;
 
 fn main() {
     // First: the engine starts this program again to try a GPU decoder, which may crash.
@@ -26,6 +31,19 @@ fn main() {
         Some(_) => std::env::temp_dir().join("lenny-demo"),
         None => prefs::data_dir(),
     };
+    let (ask, asks) = async_channel::unbounded();
+    let _lock = match demo {
+        Some(_) => None,
+        None => match background::only_one(&dir, ask.clone()) {
+            Ok(None) => return,
+            Ok(lock) => lock,
+            Err(e) => {
+                log::warn!("cannot tell if Lenny runs twice: {e}");
+                None
+            }
+        },
+    };
+    let hidden = std::env::args().any(|a| a == background::HIDDEN);
     gpui_kit::application().with_assets(assets::Assets).run(move |cx: &mut App| {
         gpui_kit::init(cx);
         look::fonts(cx);
@@ -36,46 +54,73 @@ fn main() {
         });
         let engine = match &demo {
             Some(kind) => demo::Demo::start(kind, wake),
-            None => lenny_engine::start(
-                lenny_engine::Config {
-                    data_dir: dir.clone(),
-                    name: computer_name(),
-                    app_version: env!("CARGO_PKG_VERSION").into(),
-                    port: lenny_proto::PORT,
-                },
-                wake,
-            ),
+            None => {
+                background::tray(ask);
+                if prefs::Prefs::load(&dir).autostart
+                    && let Err(e) = background::autostart(true)
+                {
+                    log::warn!("start with the computer: {e}");
+                }
+                lenny_engine::start(
+                    lenny_engine::Config {
+                        data_dir: dir.clone(),
+                        name: computer_name(),
+                        app_version: env!("CARGO_PKG_VERSION").into(),
+                        port: lenny_proto::PORT,
+                    },
+                    wake,
+                )
+            }
         };
-        // `LENNY_SIZE=800x600`, for pictures of the window.
-        let (w, h) = std::env::var("LENNY_SIZE")
-            .ok()
-            .and_then(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))))
-            .unwrap_or((1120., 720.));
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(w), px(h)), cx))),
-            titlebar: Some(TitlebarOptions {
-                title: Some("Lenny".into()),
-                appears_transparent: true,
-                ..Default::default()
-            }),
-            window_decorations: Some(WindowDecorations::Client),
-            app_id: Some("io.github.spizganed.Lenny".into()),
-            window_min_size: Some(size(px(380.), px(300.))),
-            // The picture must run at full rate also when a call has the focus.
-            inactive_frame_interval: None,
-            ..Default::default()
-        };
-        gpui_kit::open_window(options, cx, move |window, cx| {
-            cx.new(|cx| app::Lenny::new(engine, wakes, dir, window, cx))
-        })
-        .detach_and_log_err(cx);
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
+        let folder = dir.clone();
+        cx.on_window_closed(move |cx, _| {
+            let stay = background::has_tray() && prefs::Prefs::load(&folder).stay;
+            if cx.windows().is_empty() && !stay {
                 cx.quit();
             }
         })
         .detach();
+        if !hidden {
+            open(&engine, &wakes, &dir, cx);
+        }
+        cx.spawn(async move |cx| {
+            while let Ok(ask) = asks.recv().await {
+                cx.update(|cx| match (ask, cx.windows().first()) {
+                    (Ask::Quit, _) => cx.quit(),
+                    (Ask::Show, Some(window)) => {
+                        let _ = window.update(cx, |_, window, _| window.activate_window());
+                    }
+                    (Ask::Show, None) => open(&engine, &wakes, &dir, cx),
+                });
+            }
+        })
+        .detach();
     });
+}
+
+fn open(engine: &Arc<dyn Engine>, wakes: &Receiver<()>, dir: &Path, cx: &mut App) {
+    // `LENNY_SIZE=800x600`, for pictures of the window.
+    let (w, h) = std::env::var("LENNY_SIZE")
+        .ok()
+        .and_then(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))))
+        .unwrap_or((1120., 720.));
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(w), px(h)), cx))),
+        titlebar: Some(TitlebarOptions {
+            title: Some("Lenny".into()),
+            appears_transparent: true,
+            ..Default::default()
+        }),
+        window_decorations: Some(WindowDecorations::Client),
+        app_id: Some("io.github.spizganed.Lenny".into()),
+        window_min_size: Some(size(px(380.), px(300.))),
+        // The picture must run at full rate also when a call has the focus.
+        inactive_frame_interval: None,
+        ..Default::default()
+    };
+    let (engine, wakes, dir) = (engine.clone(), wakes.clone(), dir.to_owned());
+    gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| app::Lenny::new(engine, wakes, dir, window, cx)))
+        .detach_and_log_err(cx);
 }
 
 fn computer_name() -> String {

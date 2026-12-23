@@ -6,12 +6,22 @@ use serde::{Deserialize, Serialize};
 
 use crate::look::Theme;
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
     pub theme: Theme,
     /// The first start is over.
     pub guided: bool,
+    /// Closing the window leaves Lenny in the tray.
+    pub stay: bool,
+    /// Start with the computer.
+    pub autostart: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self { theme: Theme::default(), guided: false, stay: true, autostart: false }
+    }
 }
 
 impl Prefs {

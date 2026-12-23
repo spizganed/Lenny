@@ -6,8 +6,10 @@ use lenny_engine::{CameraStatus, Command, Fit, Link, Output, Set, Snapshot};
 
 use crate::app::Lenny;
 use crate::assets;
+use crate::background;
 use crate::look::{Look, Motion, Palette, Theme};
 use crate::parts::{button, col, icon, paint_mark, round_button, row, segments, switch, tap, title, txt};
+use crate::prefs::Prefs;
 
 const SIZES: [(u32, u32, &str); 3] = [(1280, 720, "720p"), (1920, 1080, "1080p"), (3840, 2160, "4K")];
 const DOWNLOAD: &str = "https://github.com/spizganed/Lenny/releases/latest";
@@ -103,6 +105,23 @@ impl Lenny {
             }
             _ => None,
         };
+        let mut toggle = |id: &'static str, label: &'static str, on: bool, turn: fn(&mut Prefs)| {
+            let at = self.springs.to(id, if on { 1. } else { 0. }, Motion::TOUCH, window);
+            switch(id, label, on, at, p).mx(px(-10.)).on_click(cx.listener(move |this, _, _, cx| {
+                turn(&mut this.prefs);
+                this.save();
+                cx.notify();
+            }))
+        };
+        let stay = background::has_tray()
+            .then(|| toggle("stay", "Stay in the tray when closed", self.prefs.stay, |p| p.stay = !p.stay));
+        let autostart = toggle("autostart", "Start with the computer", self.prefs.autostart, |p| {
+            p.autostart = !p.autostart;
+            if let Err(e) = background::autostart(p.autostart) {
+                log::warn!("start with the computer: {e}");
+                p.autostart = !p.autostart;
+            }
+        });
         let head = |text: &'static str| txt(text, 13., 500, p.muted);
         let known = snap.known.iter().enumerate().map(|(i, k)| {
             let id = k.id.clone();
@@ -152,6 +171,8 @@ impl Lenny {
             .child(head("When the shape is different"))
             .child(shape)
             .children(lock)
+            .children(stay)
+            .child(autostart)
             .when(!snap.known.is_empty(), |el| el.child(head("Phones").mt(px(8.))))
             .children(known)
             .child(

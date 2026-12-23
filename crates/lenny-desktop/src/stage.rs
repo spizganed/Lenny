@@ -301,6 +301,8 @@ impl Render for Stage {
 
 impl Drop for Stage {
     fn drop(&mut self) {
+        // Lenny may go on without the window.
+        self.engine.send(Command::Preview(None));
         if let Some((t, _)) = self.texture.take() {
             t.remove();
         }
