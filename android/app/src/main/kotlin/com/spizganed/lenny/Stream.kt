@@ -294,6 +294,7 @@ class Stream(
     private suspend fun watch(s: Sender, dead: () -> Unit) {
         var last: Encoder? = null
         var frames = 0
+        var taken = 0
         var ticks = 0
         var bad = 0
         var weakTold = false
@@ -308,6 +309,8 @@ class Stream(
             if (e !== last || camera.health != Health.Live || camera.moving) {
                 last = e
                 frames = e.frames.get()
+                taken = camera.taken.get()
+                camera.longest.set(0)
                 ticks = 0
                 bad = 0
                 continue
@@ -315,6 +318,9 @@ class Stream(
             if (++ticks < 6 && e.alive) continue
             val n = e.frames.get() - frames
             frames += n
+            val shots = camera.taken.get() - taken
+            taken += shots
+            val exposure = camera.longest.getAndSet(0)
             ticks = 0
             if (!e.alive || n == 0) {
                 stepDown(e, "no frames")
