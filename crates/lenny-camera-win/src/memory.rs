@@ -36,28 +36,24 @@ impl Mapping {
     fn open(owner: &str) -> Result<Self> {
         // SYSTEM and LOCAL SERVICE, where Windows runs this DLL, may do everything. Lenny may map the memory to read
         // and write it. Nobody else has access. The label lets Lenny write to an object of a service.
-        let access = HSTRING::from(format!("D:P(A;;GA;;;SY)(A;;GA;;;LS)(A;;0x6;;;{owner})S:(ML;;NW;;;ME)"));
+        let rights = HSTRING::from(format!("D:P(A;;GA;;;SY)(A;;GA;;;LS)(A;;0x6;;;{owner})S:(ML;;NW;;;ME)"));
         unsafe {
             let mut descriptor = PSECURITY_DESCRIPTOR::default();
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(&access, SDDL_REVISION_1, &mut descriptor, None)?;
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(&rights, SDDL_REVISION_1, &mut descriptor, None)?;
             let attributes = SECURITY_ATTRIBUTES {
                 nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
                 lpSecurityDescriptor: descriptor.0,
                 bInheritHandle: false.into(),
             };
-            // Opens the memory if it exists, because Lenny keeps it while the camera is closed.
-            let handle = CreateFileMappingW(
-                INVALID_HANDLE_VALUE,
-                Some(&attributes),
-                PAGE_READWRITE,
-                0,
-                shared::SIZE as u32,
-                &HSTRING::from(shared::name(owner)),
-            );
+            let (name, access) = (HSTRING::from(shared::name(owner)), FILE_MAP_READ | FILE_MAP_WRITE);
+            let size = shared::SIZE as u32;
+            let handle = CreateFileMappingW(INVALID_HANDLE_VALUE, Some(&attributes), PAGE_READWRITE, 0, size, &name)
+                // It can exist, because Lenny keeps it while the camera is closed. Then these rights are enough.
+                .or_else(|_| OpenFileMappingW(access.0, false, &name));
             LocalFree(Some(HLOCAL(descriptor.0)));
             let handle = handle?;
             // Fails if the memory exists and is smaller.
-            let view = MapViewOfFile(handle, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, shared::SIZE);
+            let view = MapViewOfFile(handle, access, 0, 0, shared::SIZE);
             if view.Value.is_null() {
                 let e = Error::from_thread();
                 let _ = CloseHandle(handle);

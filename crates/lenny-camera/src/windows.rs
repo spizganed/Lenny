@@ -40,8 +40,12 @@ pub fn open(name: &str, format: Format) -> std::result::Result<Box<dyn Camera>, 
         camera.Start(None)
     })
     .map_err(explain)?;
-    let name = shared::name(&sid).into();
-    Ok(Box::new(Output { format, name, mapping: None, next_try: Instant::now() }))
+    Ok(connect(&sid, format))
+}
+
+/// The part of [`open`] that needs no registered camera.
+pub fn connect(sid: &str, format: Format) -> Box<dyn Camera> {
+    Box::new(Output { format, name: shared::name(sid).into(), mapping: None, next_try: Instant::now() })
 }
 
 /// Takes the camera of this Windows user away. For the uninstaller: the camera outlives the app.
@@ -134,7 +138,7 @@ fn explain(e: windows::core::Error) -> Error {
 }
 
 /// SID of the user of this process, as text.
-fn user() -> Result<String> {
+pub fn user() -> Result<String> {
     unsafe {
         let mut token = HANDLE::default();
         OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)?;

@@ -10,6 +10,8 @@ mod activate;
 mod memory;
 mod source;
 mod stream;
+#[cfg(test)]
+mod tests;
 
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};

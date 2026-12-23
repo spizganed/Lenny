@@ -63,6 +63,11 @@ struct Slot {
 
 const _: () = assert!(size_of::<Header>() <= HEADER);
 
+/// `now` can be a little older than `sign`, because the other side works at the same time.
+fn alive(sign: u64, now: u64) -> bool {
+    now.abs_diff(sign) < ALIVE_MS
+}
+
 fn pack(w: u32, h: u32) -> u32 {
     w << 16 | h
 }
@@ -121,7 +126,7 @@ impl Memory {
     pub fn newest(&self, w: u32, h: u32, now: u64) -> Option<u64> {
         let n = self.header().frames.load(Acquire);
         let slot = &self.header().slots[(n % SLOTS as u64) as usize];
-        let fresh = now.wrapping_sub(slot.time.load(Relaxed)) < ALIVE_MS;
+        let fresh = alive(slot.time.load(Relaxed), now);
         (self.valid() && n != 0 && slot.size.load(Relaxed) == pack(w, h) && fresh).then_some(n)
     }
 
@@ -153,7 +158,7 @@ impl Memory {
 
     /// App: an app has the camera open.
     pub fn in_use(&self, now: u64) -> bool {
-        self.valid() && now.wrapping_sub(self.header().reader.load(Relaxed)) < ALIVE_MS
+        self.valid() && alive(self.header().reader.load(Relaxed), now)
     }
 
     /// App: writes the next frame, in the size that the camera app chose.
@@ -240,6 +245,7 @@ mod tests {
         write(&memory, 1, 5000);
         assert!(memory.newest(1280, 720, 5999).is_some());
         assert!(memory.newest(1280, 720, 6000).is_none());
+        assert!(memory.newest(1280, 720, 4990).is_some());
         assert!(memory.newest(1280, 720, 4000).is_none(), "a time in the future is garbage");
         assert!(memory.in_use(5999));
         assert!(!memory.in_use(6000));

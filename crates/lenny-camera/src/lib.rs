@@ -13,6 +13,9 @@ pub mod shared;
 
 #[cfg(windows)]
 pub use platform::remove;
+#[cfg(windows)]
+#[doc(hidden)]
+pub use platform::{connect, user};
 
 /// Size and rate stay the same while the camera is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
