@@ -34,6 +34,7 @@ pub struct Snapshot {
     /// The system camera other apps see.
     pub camera: CameraStatus,
     pub output: Output,
+    pub crop: Crop,
     /// Something the user should read, as "Port 47474 is in use".
     pub problem: Option<String>,
 }
@@ -132,6 +133,23 @@ pub enum Fit {
     Fill,
 }
 
+/// The part of the upright picture that other apps get, 0 to 1 from the top
+/// left. The computer cuts it, so it works with every phone. The engine glides
+/// from one crop to the next in about 300 ms.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Crop {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+impl Default for Crop {
+    fn default() -> Self {
+        Self { x: 0., y: 0., w: 1., h: 1. }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     Allow,
@@ -141,13 +159,14 @@ pub enum Command {
     Set(Set),
     Forget(String),
     Output(Output),
+    Crop(Crop),
     /// Size of the preview on screen in pixels. `None` stops all preview work.
     Preview(Option<(u32, u32)>),
     /// Look for the system camera again, after a fix.
     CheckCamera,
 }
 
-/// One preview picture, upright, already scaled to fit the asked size.
+/// One preview picture, upright, without the crop, already scaled to fit the asked size.
 pub struct Picture {
     pub w: u32,
     pub h: u32,
