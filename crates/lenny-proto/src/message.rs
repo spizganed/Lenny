@@ -3,6 +3,8 @@
 //! A message that does not decode (unknown type, missing field, wrong value)
 //! is ignored, never fatal. Unknown fields are skipped.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -22,7 +24,8 @@ pub enum Message {
         code: String,
         text: String,
     },
-    /// `t1` from the ping, `t2` the phone's clock. Microseconds.
+    /// `t1` from the ping, `t2` the phone's clock (`System.nanoTime() / 1000`,
+    /// the clock of the frame times too).
     Pong {
         t1: i64,
         t2: i64,
@@ -37,7 +40,12 @@ pub enum Message {
     Ping {
         t1: i64,
     },
-    Stats(Stats),
+    /// Every 100 ms while frames come: the last frame here, and how old it was.
+    /// The phone sets its bitrate by this.
+    Got {
+        seq: u32,
+        delay_ms: u32,
+    },
 
     // Both ways.
     Bye {
@@ -74,6 +82,7 @@ pub struct Hello {
 pub struct Welcome {
     pub proto: u32,
     pub name: String,
+    pub app: String,
     /// Ties the video connection to this one.
     pub session: String,
     /// Codecs this PC can decode, best first.
@@ -105,37 +114,34 @@ pub enum Codec {
     Hevc,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Caps {
-    pub lenses: Vec<Lens>,
-    pub codecs: Vec<Codec>,
+/// What matters more. The phone picks size, rate, codec and bitrate for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Quality {
+    Fast,
+    Balanced,
+    Best,
 }
 
-/// One lens and all it can do. An absent range means: no such control.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Lens {
+pub struct Caps {
+    pub cameras: Vec<Camera>,
+}
+
+/// One side of the phone, or a lens that cannot join a zoom range.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Camera {
     pub id: String,
     pub label: String,
     pub facing: Facing,
-    pub modes: Vec<Mode>,
-    /// Relative to this lens: 1.0 is the lens as it is.
+    /// Zoom values worth a button: the lenses, as 0.6, 1, 2.
+    pub stops: Vec<f64>,
     pub zoom: Range,
+    /// The zoomed part can move.
     pub pan: bool,
-    pub torch: bool,
     pub tap_focus: bool,
-    /// Manual focus in diopters: 0 is infinity, max is the closest.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub focus: Option<Range>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ev: Option<Range>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub iso: Option<Range>,
-    /// Microseconds.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub shutter: Option<Range>,
-    /// Manual white balance in kelvin.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub kelvin: Option<Range>,
+    pub modes: Vec<Mode>,
+    pub controls: Vec<Control>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,60 +165,78 @@ pub struct Mode {
     pub fps: u32,
 }
 
+/// Anything the phone can set. The PC draws an id it does not know from the
+/// kind and the label, so a new phone app works with an old PC app.
+///
+/// Known ids: `ev` (stops), `iso`, `shutter` (microseconds), `focus`
+/// (diopters, 0 is far), `white` (choice), `kelvin`, `torch`, `stabilize`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Control {
+    pub id: String,
+    pub label: String,
+    /// The phone can set it by itself.
+    pub auto: bool,
+    #[serde(flatten)]
+    pub kind: Kind,
+}
+
+/// Every value is a number: on is 1, a choice is its place in the list.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Kind {
+    /// `log`: equal steps multiply, as for ISO.
+    Range {
+        min: f64,
+        max: f64,
+        step: f64,
+        log: bool,
+    },
+    Choice {
+        options: Vec<String>,
+    },
+    Toggle,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Value {
+    pub auto: bool,
+    /// Also on Auto: what the camera uses now, where the phone knows it.
+    pub value: f64,
+}
+
 /// The whole camera state. The phone owns it; both UIs draw it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct State {
     /// `req` of the last `set` from this PC that is in this state.
     pub ack: u32,
-    pub lens: String,
+    pub camera: String,
+    /// Absent: the user picked a mode by hand.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quality: Option<Quality>,
     pub mode: Mode,
     pub codec: Codec,
     pub kbps: u32,
     pub zoom: f64,
     /// Centre of the visible part, 0 to 1 over the room to move. 0.5 is the middle.
     pub pan: Point,
-    pub focus: Focus,
-    pub exposure: Exposure,
-    pub wb: WhiteBalance,
-    pub torch: bool,
+    /// Focus is held here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point: Option<Point>,
+    pub controls: BTreeMap<String, Value>,
+    /// Controls that do nothing in this mode. The PC greys them out.
+    pub off: Vec<String>,
     pub mirror: bool,
     /// Extra clockwise turn by the user: 0, 90, 180, 270.
     pub rotate: u32,
+    /// The picture does not turn with the phone.
+    pub lock_turn: bool,
 }
 
-/// Points are in the upright picture, 0 to 1 from the top left.
+/// In the upright picture, 0 to 1 from the top left.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Point {
     pub x: f64,
     pub y: f64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "m", rename_all = "snake_case")]
-pub enum Focus {
-    Auto,
-    /// Focus here once and hold.
-    Point {
-        x: f64,
-        y: f64,
-    },
-    Manual {
-        diopters: f64,
-    },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "m", rename_all = "snake_case")]
-pub enum Exposure {
-    Auto { ev: f64, lock: bool },
-    Manual { iso: u32, shutter: u64 },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "m", rename_all = "snake_case")]
-pub enum WhiteBalance {
-    Auto { lock: bool },
-    Manual { kelvin: u32 },
 }
 
 /// A change to the state: only the fields that change.
@@ -220,29 +244,29 @@ pub enum WhiteBalance {
 pub struct Set {
     pub req: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub lens: Option<String>,
+    pub camera: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quality: Option<Quality>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<Mode>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub codec: Option<Codec>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub kbps: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub zoom: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pan: Option<Point>,
+    /// Focus here once and hold. `focus` back on Auto lets go.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub focus: Option<Focus>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub exposure: Option<Exposure>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub wb: Option<WhiteBalance>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub torch: Option<bool>,
+    pub point: Option<Point>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub controls: BTreeMap<String, Value>,
+    /// Every control back to Auto, before the other fields.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reset: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mirror: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rotate: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lock_turn: Option<bool>,
 }
 
 /// Anything but live: the PC shows the reason in place of the picture.
@@ -262,11 +286,4 @@ pub struct Phone {
     pub charging: bool,
     /// Android thermal status, 0 (none) to 6 (shutdown).
     pub thermal: u32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct Stats {
-    pub fps: f64,
-    pub kbps: u32,
-    pub latency_ms: u32,
 }

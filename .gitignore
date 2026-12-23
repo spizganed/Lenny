@@ -41,3 +41,7 @@ local/
 # Rust
 /target/
 *.stackdump
+
+# Notes for agents
+CLAUDE.md
+AGENTS.md

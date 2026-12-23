@@ -1,0 +1,11 @@
+[package]
+name = "lenny-engine"
+description = "Everything Lenny does on a computer besides drawing: phones, video, the system camera."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lenny-proto = { path = "../lenny-proto" }

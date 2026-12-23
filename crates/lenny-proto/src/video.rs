@@ -6,9 +6,12 @@
 //! 5   u8   flags     bit 0 keyframe, bit 1 mirror
 //! 6   u8   rotation  quarter turns clockwise to upright
 //! 7   u8   codec     0 H.264, 1 HEVC
-//! 8   u32  seq       +1 per captured frame sent or dropped, wraps
-//! 12  i64  capture time, phone clock, microseconds
+//! 8   u32  seq       +1 per encoded frame, sent or dropped, wraps
+//! 12  i64  capture time, microseconds of the phone clock (`pong.t2`)
 //! ```
+//!
+//! A config goes before every keyframe. A gap in `seq` means a missing
+//! reference: decode nothing until the next keyframe.
 
 use std::io::{self, Read};
 
