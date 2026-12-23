@@ -4023,6 +4023,7 @@ dependencies = [
  "ffmpeg-next",
  "if-addrs",
  "lenny-camera",
+ "lenny-frames",
  "lenny-proto",
  "log",
  "rcgen",
@@ -4030,6 +4031,21 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "lenny-frames"
+version = "2.0.0-dev"
+dependencies = [
+ "libc",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "lenny-obs"
+version = "2.0.0-dev"
+dependencies = [
+ "lenny-frames",
 ]
 
 [[package]]

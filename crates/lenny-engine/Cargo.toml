@@ -11,6 +11,7 @@ publish.workspace = true
 ffmpeg-next = { version = "9.1", default-features = false, features = ["codec", "format", "software-scaling"] }
 if-addrs = "0.16"
 lenny-camera = { path = "../lenny-camera" }
+lenny-frames = { path = "../lenny-frames" }
 lenny-proto = { path = "../lenny-proto" }
 log = "0.4"
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }

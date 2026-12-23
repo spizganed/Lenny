@@ -205,6 +205,71 @@ fn scratch(frame: &mut Option<Video>, format: Pixel, w: u32, h: u32) -> &mut Vid
     frame.get_or_insert_with(Video::empty)
 }
 
+/// Draws a part of a frame upright into NV12 planes.
+#[derive(Default)]
+struct Painter {
+    scaler: Scaler,
+    scaled: Option<Video>,
+}
+
+impl Painter {
+    /// `part` and `place` come from [`layout`].
+    fn draw(
+        &mut self,
+        shot: &Shot,
+        part: Rect,
+        place: Rect,
+        (y, uv): (&mut [u8], &mut [u8]),
+        stride: usize,
+    ) -> Result<(), ff::Error> {
+        let Shot { frame, rotation, mirror, .. } = shot;
+        let (w, h) = if rotation % 2 == 1 { (place.h, place.w) } else { (place.w, place.h) };
+        let limited = frame.color_range() != ff::color::Range::JPEG
+            && !matches!(frame.color_space(), ff::color::Space::BT470BG | ff::color::Space::SMPTE170M);
+        let (from, part) = if frame.format() == Pixel::NV12 && (part.w, part.h) == (w, h) && limited {
+            (frame, part)
+        } else {
+            let scaled = scratch(&mut self.scaled, Pixel::NV12, w, h);
+            self.scaler.run(frame, part, scaled)?;
+            (&*scaled, Rect { x: 0, y: 0, w, h })
+        };
+        let (w, h) = (w as usize, h as usize);
+        let at = place.y as usize * stride + place.x as usize;
+        let src = &from.data(0)[offset(from, 0, part.x, part.y)..];
+        turn::<1>(src, from.stride(0), (w, h), *rotation, *mirror, &mut y[at..], stride);
+        let at = (place.y / 2) as usize * stride + place.x as usize;
+        let src = &from.data(1)[offset(from, 1, part.x, part.y)..];
+        turn::<2>(src, from.stride(1), (w / 2, h / 2), *rotation, *mirror, &mut uv[at..], stride);
+        Ok(())
+    }
+}
+
+/// Size of a cropped picture without scaling, and the crop that gives just
+/// these pixels. Scales only what has more than `max` pixels.
+fn native(upright: (u32, u32), crop: Crop, max: u32) -> ((u32, u32), Crop) {
+    let (uw, uh) = (upright.0 as f64, upright.1 as f64);
+    let (w, h) = (crop.w * uw, crop.h * uh);
+    let scale = (max as f64 / (w * h)).sqrt().min(1.);
+    let (w, h) = (even(w * scale, upright.0), even(h * scale, upright.1));
+    let (cw, ch) = ((w as f64 / scale / uw).min(1.), (h as f64 / scale / uh).min(1.));
+    ((w, h), Crop { x: crop.x.min(1. - cw), y: crop.y.min(1. - ch), w: cw, h: ch })
+}
+
+/// The picture in its own size, for OBS.
+#[derive(Default)]
+pub struct Native(Painter);
+
+impl Native {
+    pub fn draw(&mut self, shot: &Shot, crop: Crop, writer: &mut lenny_frames::Writer) -> Result<(), ff::Error> {
+        let Shot { frame, rotation, mirror, at } = shot;
+        usable(frame)?;
+        let (size, crop) = native(shot.upright(), crop, lenny_frames::MAX_PIXELS);
+        let (part, place) = layout((frame.width(), frame.height()), *rotation, *mirror, crop, size, Fit::Fill);
+        let time = lenny_frames::now().saturating_sub(at.elapsed().as_nanos() as u64);
+        writer.write(size, time, |y, uv| self.0.draw(shot, part, place, (y, uv), size.0 as usize))
+    }
+}
+
 /// What the system camera shows. The size never changes.
 pub struct Canvas {
     w: u32,
@@ -212,8 +277,7 @@ pub struct Canvas {
     y: Vec<u8>,
     uv: Vec<u8>,
     place: Option<Rect>,
-    scaler: Scaler,
-    scaled: Option<Video>,
+    painter: Painter,
 }
 
 impl Canvas {
@@ -221,7 +285,7 @@ impl Canvas {
     pub fn new(w: u32, h: u32) -> Self {
         let n = (w * h) as usize;
         let (y, uv) = (vec![16; n], vec![128; n / 2]);
-        Self { w, h, y, uv, place: None, scaler: Scaler::default(), scaled: None }
+        Self { w, h, y, uv, place: None, painter: Painter::default() }
     }
 
     pub fn frame(&self) -> Frame<'_> {
@@ -234,30 +298,12 @@ impl Canvas {
         usable(frame)?;
         let size = (frame.width(), frame.height());
         let (part, place) = layout(size, *rotation, *mirror, crop, (self.w, self.h), fit);
-        let (w, h) = if rotation % 2 == 1 { (place.h, place.w) } else { (place.w, place.h) };
-        let limited = frame.color_range() != ff::color::Range::JPEG
-            && !matches!(frame.color_space(), ff::color::Space::BT470BG | ff::color::Space::SMPTE170M);
-        let (from, part) = if frame.format() == Pixel::NV12 && (part.w, part.h) == (w, h) && limited {
-            (frame, part)
-        } else {
-            let scaled = scratch(&mut self.scaled, Pixel::NV12, w, h);
-            self.scaler.run(frame, part, scaled)?;
-            (&*scaled, Rect { x: 0, y: 0, w, h })
-        };
         if self.place != Some(place) {
             self.y.fill(16);
             self.uv.fill(128);
             self.place = Some(place);
         }
-        let stride = self.w as usize;
-        let (w, h) = (w as usize, h as usize);
-        let at = place.y as usize * stride + place.x as usize;
-        let y = &from.data(0)[offset(from, 0, part.x, part.y)..];
-        turn::<1>(y, from.stride(0), (w, h), *rotation, *mirror, &mut self.y[at..], stride);
-        let at = (place.y / 2) as usize * stride + place.x as usize;
-        let uv = &from.data(1)[offset(from, 1, part.x, part.y)..];
-        turn::<2>(uv, from.stride(1), (w / 2, h / 2), *rotation, *mirror, &mut self.uv[at..], stride);
-        Ok(())
+        self.painter.draw(shot, part, place, (&mut self.y, &mut self.uv), self.w as usize)
     }
 
     /// The Lenny mark on a dark ground with a short text.
@@ -422,6 +468,22 @@ mod tests {
         assert_eq!(part(1, true), rect(0, 0, 960, 540));
         assert_eq!(part(2, false), rect(960, 540, 960, 540));
         assert_eq!(part(3, false), rect(960, 0, 960, 540));
+    }
+
+    #[test]
+    fn native_is_upright_and_only_scales_giants() {
+        let max = lenny_frames::MAX_PIXELS;
+        assert_eq!(native((1080, 1920), WHOLE, max), ((1080, 1920), WHOLE));
+        assert_eq!(native((8192, 4320), WHOLE, max).0, (4096, 2160));
+        for (step, rotation) in (0..200).zip((0..4).cycle()) {
+            let at = step as f64 / 200.;
+            let crop = Crop { x: 1. - 0.9 + at * 0.1, y: at * 0.3, w: 0.9 - at * 0.1, h: 0.7 - at * 0.3 };
+            let upright = if rotation % 2 == 1 { (HD.1, HD.0) } else { HD };
+            let (size, crop) = native(upright, crop, max);
+            let (part, place) = layout(HD, rotation, step % 3 == 0, crop, size, Fit::Fill);
+            let upright = if rotation % 2 == 1 { (part.h, part.w) } else { (part.w, part.h) };
+            assert_eq!((upright, place), (size, rect(0, 0, size.0, size.1)), "no scaling");
+        }
     }
 
     #[test]

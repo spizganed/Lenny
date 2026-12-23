@@ -216,6 +216,7 @@ pub fn start(config: Config, wake: Wake, parts: Parts) -> Arc<dyn Engine> {
         }),
     );
     run("camera", Box::new(move |shared| stage::feed_camera(shared, parts.camera)));
+    run("obs", Box::new(|shared| stage::feed_obs(shared)));
     run("preview", Box::new(|shared| stage::draw_preview(shared)));
     let dir = config.data_dir;
     run(

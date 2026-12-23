@@ -1,14 +1,15 @@
-//! The newest picture, and the two threads that use it: one feeds the system
-//! camera at a steady rate, one draws the preview.
+//! The newest picture, and the threads that use it: one feeds the system
+//! camera at a steady rate, one the OBS plugin, one draws the preview.
 
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use ffmpeg_next::frame::Video;
 use lenny_camera::{Camera, Error, Format};
+use lenny_frames::Writer;
 
 use crate::engine::{OpenCamera, Shared};
-use crate::picture::{Canvas, Preview, Text};
+use crate::picture::{Canvas, Native, Preview, Text};
 use crate::tls::lock;
 use crate::{CameraStatus, Crop, Fit, Link, Output, Picture};
 
@@ -250,6 +251,37 @@ fn feed(shared: &Shared, mut camera: Box<dyn Camera>, format: Format) -> Result<
             if shared.snapshot().camera != status {
                 show(shared, status);
             }
+        }
+    }
+}
+
+/// Gives each picture to the OBS plugin as it comes. Does nothing while no OBS
+/// with a Lenny source runs. The crop jumps: in a glide, each step would be
+/// another size for OBS.
+pub fn feed_obs(shared: &Shared) {
+    let (mut native, mut last) = (Native::default(), None);
+    let (mut writer, mut look): (Option<Writer>, _) = (None, Instant::now());
+    loop {
+        let crop = {
+            let mut wanted = lock(&shared.stage.wanted);
+            while !wanted.stop && !is_new(&wanted.shot, &last) {
+                wanted = shared.stage.news.wait(wanted).unwrap_or_else(std::sync::PoisonError::into_inner);
+            }
+            if wanted.stop {
+                return;
+            }
+            last = wanted.shot.clone();
+            wanted.crop
+        };
+        writer = writer.filter(|w| last.is_some() && w.in_use());
+        if writer.is_none() && look <= Instant::now() {
+            look = Instant::now() + STALE;
+            writer = Writer::open().ok();
+        }
+        if let (Some(shot), Some(writer)) = (&last, &mut writer)
+            && let Err(e) = native.draw(shot, crop, writer)
+        {
+            log::warn!("no picture for OBS: {e}");
         }
     }
 }

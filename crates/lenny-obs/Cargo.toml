@@ -1,0 +1,16 @@
+[package]
+name = "lenny-obs"
+description = "The OBS source that shows the phone straight from Lenny."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+# It uses functions that only exist inside OBS, so a test program cannot start.
+test = false
+
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+lenny-frames = { path = "../lenny-frames" }
