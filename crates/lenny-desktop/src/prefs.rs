@@ -16,11 +16,25 @@ pub struct Prefs {
     pub stay: bool,
     /// Start with the computer.
     pub autostart: bool,
+    /// Look for updates once a day.
+    pub updates: bool,
+    /// When that was, in seconds since 1970.
+    pub looked: u64,
+    /// The version the user put off.
+    pub later: String,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { theme: Theme::default(), guided: false, stay: true, autostart: false }
+        Self {
+            theme: Theme::default(),
+            guided: false,
+            stay: true,
+            autostart: false,
+            updates: true,
+            looked: 0,
+            later: String::new(),
+        }
     }
 }
 

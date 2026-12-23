@@ -5,6 +5,7 @@ mod assets;
 mod background;
 mod connect;
 mod demo;
+mod help;
 mod live;
 mod look;
 mod panels;
@@ -32,17 +33,19 @@ fn main() {
         None => prefs::data_dir(),
     };
     let (ask, asks) = async_channel::unbounded();
-    let _lock = match demo {
-        Some(_) => None,
-        None => match background::only_one(&dir, ask.clone()) {
-            Ok(None) => return,
-            Ok(lock) => lock,
-            Err(e) => {
-                log::warn!("cannot tell if Lenny runs twice: {e}");
-                None
-            }
-        },
+    let first = demo.is_some() || {
+        let first = background::only_one(&dir, ask.clone());
+        if matches!(first, Ok(false)) {
+            return;
+        }
+        first.is_ok()
     };
+    // Until the end of `main`: without it the next start takes this exit for a crash.
+    let _running = demo.is_none().then(|| lenny_support::start(&dir));
+    if !first {
+        log::warn!("cannot tell if Lenny runs twice");
+    }
+    let real = demo.is_none();
     let hidden = std::env::args().any(|a| a == background::HIDDEN);
     gpui_kit::application().with_assets(assets::Assets).run(move |cx: &mut App| {
         gpui_kit::init(cx);
@@ -81,7 +84,7 @@ fn main() {
         })
         .detach();
         if !hidden {
-            open(&engine, &wakes, &dir, cx);
+            open(&engine, &wakes, &dir, real, cx);
         }
         cx.spawn(async move |cx| {
             while let Ok(ask) = asks.recv().await {
@@ -90,7 +93,7 @@ fn main() {
                     (Ask::Show, Some(window)) => {
                         let _ = window.update(cx, |_, window, _| window.activate_window());
                     }
-                    (Ask::Show, None) => open(&engine, &wakes, &dir, cx),
+                    (Ask::Show, None) => open(&engine, &wakes, &dir, real, cx),
                 });
             }
         })
@@ -98,7 +101,7 @@ fn main() {
     });
 }
 
-fn open(engine: &Arc<dyn Engine>, wakes: &Receiver<()>, dir: &Path, cx: &mut App) {
+fn open(engine: &Arc<dyn Engine>, wakes: &Receiver<()>, dir: &Path, real: bool, cx: &mut App) {
     // `LENNY_SIZE=800x600`, for pictures of the window.
     let (w, h) = std::env::var("LENNY_SIZE")
         .ok()
@@ -119,8 +122,10 @@ fn open(engine: &Arc<dyn Engine>, wakes: &Receiver<()>, dir: &Path, cx: &mut App
         ..Default::default()
     };
     let (engine, wakes, dir) = (engine.clone(), wakes.clone(), dir.to_owned());
-    gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| app::Lenny::new(engine, wakes, dir, window, cx)))
-        .detach_and_log_err(cx);
+    gpui_kit::open_window(options, cx, move |window, cx| {
+        cx.new(|cx| app::Lenny::new(engine, wakes, dir, real, window, cx))
+    })
+    .detach_and_log_err(cx);
 }
 
 fn computer_name() -> String {

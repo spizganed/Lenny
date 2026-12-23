@@ -130,7 +130,6 @@ pub fn switch(id: &'static str, label: &'static str, on: bool, at: f32, p: &Pale
     tap(row().justify_between(), id, label, transparent_black(), p)
         .role(Role::Switch)
         .aria_toggled(on.into())
-        .w_full()
         .h(px(48.))
         .px(px(10.))
         .rounded(px(12.))

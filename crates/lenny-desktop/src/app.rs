@@ -10,6 +10,7 @@ use gpui_kit::{Context, Entity, MouseMoveEvent, Render, Subscription, Window, di
 use lenny_engine::{Camera, Command, Crop, Engine, Link, Live, Set, Snapshot, State, Status};
 
 use crate::assets;
+use crate::help::Help;
 use crate::look::{Look, Motion, Palette, Springs, TEXT, palette};
 use crate::parts::{Dial, col, icon, logo, round_button, row, spinner, title, txt};
 use crate::prefs::Prefs;
@@ -44,6 +45,7 @@ pub struct Lenny {
     moved: Instant,
     /// A command with admin rights runs.
     pub fixing: bool,
+    pub help: Help,
 }
 
 impl Lenny {
@@ -51,6 +53,8 @@ impl Lenny {
         engine: Arc<dyn Engine>,
         wakes: Receiver<()>,
         dir: PathBuf,
+        // A demo has no log and asks nobody for updates.
+        real: bool,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -64,7 +68,7 @@ impl Lenny {
             }
         })
         .detach();
-        Self {
+        let mut this = Self {
             snap: engine.snapshot(),
             stage: cx.new(|_| Stage::new(engine.clone())),
             engine,
@@ -81,7 +85,12 @@ impl Lenny {
             mine: None,
             moved: Instant::now(),
             fixing: false,
+            help: Help::default(),
+        };
+        if real {
+            this.start_help(cx);
         }
+        this
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -176,12 +185,15 @@ impl Lenny {
                     )
                 })
             })
-            .child(round_button("settings", assets::SETTINGS, "Settings", side, false, none, p).on_click(cx.listener(
-                |this, _, _, cx| {
-                    this.settings = true;
-                    cx.notify();
-                },
-            )))
+            .child(
+                round_button("settings", assets::SETTINGS, "Settings", side, false, none, p)
+                    .relative()
+                    .children(self.dot())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.settings = true;
+                        cx.notify();
+                    })),
+            )
             .when(live.is_some(), |el| el.child(self.end_button(side, p, cx)));
         let middle = row().absolute().inset_0().justify_center().children(live.map(|l| self.pill(l, narrow, p, cx)));
         div()
@@ -339,6 +351,7 @@ impl Render for Lenny {
             .when(self.framing, |el| el.child(self.frame_bar(&snap, cx)))
             .when_some(live.filter(|_| self.details), |el, l| el.child(self.details_card(l, window, cx)));
 
+        let news = if live.is_none() && self.guide.is_none() { self.news(&p, cx) } else { None };
         let bar = self.top_bar(live, narrow, &p, cx).into_any_element();
         div()
             .size_full()
@@ -373,6 +386,8 @@ impl Render for Lenny {
             }))
             .child(bar)
             .child(body)
+            .children(news)
             .children(self.panels(&snap, &p, window, cx))
+            .children(self.help_page(&p, cx))
     }
 }

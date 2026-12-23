@@ -5,13 +5,16 @@ use std::fs::{self, File};
 use std::io;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 #[cfg(not(windows))]
 use std::time::Duration;
 
 use async_channel::Sender;
+use gpui_kit::App;
+use lenny_support::update::InstallKind;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
@@ -24,8 +27,30 @@ pub enum Ask {
     Quit,
 }
 
-/// `None`: Lenny runs already, and shows its window now. Keep the file: it is the lock.
-pub fn only_one(dir: &Path, asks: Sender<Ask>) -> io::Result<Option<File>> {
+/// Open while this Lenny is the only one.
+static LOCK: Mutex<Option<File>> = Mutex::new(None);
+
+/// `false`: Lenny runs already, and shows its window now.
+pub fn only_one(dir: &Path, asks: Sender<Ask>) -> io::Result<bool> {
+    let lock = lock(dir, asks)?;
+    let first = lock.is_some();
+    *LOCK.lock().unwrap_or_else(PoisonError::into_inner) = lock;
+    Ok(first)
+}
+
+/// The version that an update put in the place of this one.
+pub fn restart(cx: &mut App) {
+    // The new one must not take this one for a Lenny that runs.
+    LOCK.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some(program) = InstallKind::here().program()
+        && let Err(e) = Command::new(&program).spawn()
+    {
+        log::error!("cannot start {}: {e}", program.display());
+    }
+    cx.quit();
+}
+
+fn lock(dir: &Path, asks: Sender<Ask>) -> io::Result<Option<File>> {
     fs::create_dir_all(dir)?;
     // Two files: on Windows nobody else can read a locked one.
     let (lock, port) = (File::create(dir.join("lock"))?, dir.join("port"));
@@ -199,12 +224,12 @@ mod tests {
     fn the_second_lenny_shows_the_first() {
         let dir = std::env::temp_dir().join(format!("lenny-one-{}", std::process::id()));
         let (tx, asks) = async_channel::unbounded();
-        let first = only_one(&dir, tx.clone()).unwrap();
+        let first = lock(&dir, tx.clone()).unwrap();
         assert!(first.is_some());
-        assert!(only_one(&dir, tx.clone()).unwrap().is_none());
+        assert!(lock(&dir, tx.clone()).unwrap().is_none());
         assert_eq!(asks.recv_blocking(), Ok(Ask::Show));
         drop(first);
-        assert!(only_one(&dir, tx).unwrap().is_some(), "a dead Lenny holds nothing");
+        assert!(lock(&dir, tx).unwrap().is_some(), "a dead Lenny holds nothing");
         fs::remove_dir_all(dir).unwrap();
     }
 

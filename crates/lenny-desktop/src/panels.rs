@@ -122,6 +122,8 @@ impl Lenny {
                 p.autostart = !p.autostart;
             }
         });
+        let updates = toggle("updates", "Look for updates each day", self.prefs.updates, |p| p.updates = !p.updates);
+        let help = self.help_part(updates.into_any_element(), p, cx);
         let head = |text: &'static str| txt(text, 13., 500, p.muted);
         let known = snap.known.iter().enumerate().map(|(i, k)| {
             let id = k.id.clone();
@@ -139,22 +141,8 @@ impl Lenny {
                         .on_click(cx.listener(move |this, _, _, _| this.engine.send(Command::Forget(id.clone())))),
                 )
         });
-        let sheet = col()
-            .id("settings-sheet")
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .right(px(-24. - 340. * (1. - t)))
-            .w(px(364.))
-            .max_w_full()
-            .pr(px(48.))
-            .pl(px(24.))
-            .py(px(18.))
-            .overflow_y_scroll()
-            .occlude()
-            .bg(p.panel)
-            .border_l_1()
-            .border_color(p.border)
+        // Not the scrolling box itself: that one would squeeze its rows instead of scrolling.
+        let all = col()
             .child(row().justify_between().mb(px(14.)).child(title("Settings", 21., p.text)).child(
                 round_button("close", assets::CLOSE, "Close", 36., false, transparent_black(), p).mr(px(-8.)).on_click(
                     cx.listener(|this, _, _, cx| {
@@ -188,7 +176,24 @@ impl Lenny {
                         cx.notify();
                     })),
             )
-            .child(txt(concat!("Lenny ", env!("CARGO_PKG_VERSION")), 12., 400, p.muted).mt(px(10.)));
+            .child(help);
+        let sheet = div()
+            .id("settings-sheet")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right(px(-24. - 340. * (1. - t)))
+            .w(px(364.))
+            .max_w_full()
+            .pr(px(48.))
+            .pl(px(24.))
+            .py(px(18.))
+            .overflow_y_scroll()
+            .occlude()
+            .bg(p.panel)
+            .border_l_1()
+            .border_color(p.border)
+            .child(all);
         div()
             .absolute()
             .inset_0()

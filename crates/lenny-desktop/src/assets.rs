@@ -22,6 +22,8 @@ icons! {
     TIMER = "timer", COLOUR = "thermometer", SLIDERS = "sliders-horizontal", POWER = "power", UNDO = "rotate-ccw",
     TURN = "rotate-cw-square", MIRROR = "flip-horizontal-2", FRAME = "crop", VIDEO = "video",
     BATTERY = "battery-medium", CHARGING = "battery-charging",
+    BUG = "bug", DOWNLOAD = "download", SCALE = "scale", OUT = "external-link", REFRESH = "refresh-cw",
+    NEWS = "sparkles", COPY = "copy", CHECK = "check", GITHUB = "github", DONE = "circle-check", HEART = "heart",
 }
 
 pub struct Assets;
