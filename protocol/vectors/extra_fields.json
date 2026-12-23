@@ -1,0 +1,5 @@
+[
+  {"got":{"t":"ping","t1":5,"new":{"a":[1]}},"same_as":{"t":"ping","t1":5}},
+  {"got":{"t":"keyframe","why":"new"},"same_as":{"t":"keyframe"}},
+  {"got":{"t":"set","req":2,"torch":true,"sharpness":3},"same_as":{"t":"set","req":2,"torch":true}}
+]

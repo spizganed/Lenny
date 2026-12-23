@@ -1,6 +1,10 @@
 [workspace]
-resolver = "2"
-members = ["core", "framebuf", "vcam", "vcam/com", "desktop"]
+resolver = "3"
+members = ["crates/*"]
 
-[profile.release]
-lto = "thin"
+[workspace.package]
+version = "2.0.0-dev"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-only"
+publish = false

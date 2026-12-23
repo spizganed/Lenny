@@ -1,0 +1,6 @@
+[
+  {"link":"lenny://c?v=2&p=47474&f=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU&h=192.0.2.20,198.51.100.4&t=q80AAAAAAAAAAAAAAAAAAA&n=Biurko%20%2B%20%C5%BC%26%3D",
+   "hosts":["192.0.2.20","198.51.100.4"],"port":47474,"token":"q80AAAAAAAAAAAAAAAAAAA","fingerprint":"47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU","name":"Biurko + ż&="},
+  {"link":"lenny://c?v=2&p=5000&f=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU&n=pc",
+   "hosts":[],"port":5000,"fingerprint":"47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU","name":"pc"}
+]

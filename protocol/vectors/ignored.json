@@ -1,0 +1,8 @@
+[
+  {"t":"from_the_future","x":1},
+  {"no_type":true},
+  {"t":"ping"},
+  {"t":"ping","t1":"soon"},
+  {"t":"bye","reason":"from_the_future"},
+  {"t":"set","req":1,"focus":{"m":"from_the_future"}}
+]

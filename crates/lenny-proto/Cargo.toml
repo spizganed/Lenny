@@ -1,0 +1,12 @@
+[package]
+name = "lenny-proto"
+description = "Lenny wire protocol 2 (docs/protocol.md). Pure code, no I/O except reading from a stream."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
