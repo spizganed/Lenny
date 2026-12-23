@@ -26,15 +26,19 @@ class SenderTest {
         repeat(2) { gate += Unit }
         assertEquals(1, next())
         assertEquals(2, next())
+        Thread.sleep(50) // until the writer has 3
         now = 1000 // 3 is stuck
         while (sender.stuck() != 999L) Thread.sleep(1)
         offer() // 5 notices it: 3, 4 and 5 are lost
-        assertEquals(2, keys)
+        assertEquals(1, keys) // no use while 3 fills the pipe
         assertTrue(sender.rate.now < 10_000_000)
-        offer(key = true) // 6
+        sender.got(3, 900)
+        offer() // 6
+        assertEquals(2, keys)
+        offer(key = true) // 7
         repeat(5) { gate += Unit }
         assertEquals(3, next()) // was already on its way
-        assertEquals(6, next())
+        assertEquals(7, next())
         sender.close()
         runner.join(2000)
         assertTrue(!runner.isAlive)
@@ -53,6 +57,10 @@ class SenderTest {
         assertEquals(0, keys)
         now = 300
         sender.got(0, 20)
+        offer()
+        assertEquals(0, keys)
+        sender.got(1, 200)
+        offer()
         assertEquals(1, keys)
         sender.close()
         runner.join()

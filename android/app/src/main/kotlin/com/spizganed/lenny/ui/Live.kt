@@ -195,7 +195,7 @@ fun BoxScope.LiveControls(app: App, live: Boolean, sideways: Boolean, safe: Padd
                     Box(Modifier.size(52.dp))
                 }
                 Lenses(app, side)
-                if (app.camera.hasOther) FlipButton(app, fill, 52.dp) else Box(Modifier.size(52.dp))
+                if (app.camera.other != null) FlipButton(app, fill, 52.dp) else Box(Modifier.size(52.dp))
             }
             Dock(app, side, open) { open = it }
         }
@@ -391,6 +391,10 @@ private fun Dock(app: App, side: Side, open: String?, setOpen: (String?) -> Unit
                 }
             }
         }
+        if (app.stream.fast) Txt(
+            "At 60 pictures a second the camera sets the rest by itself", Type.small,
+            Modifier.fillMaxWidth().padding(vertical = 6.dp), p.muted, TextAlign.Center,
+        )
         Row(Modifier.fillMaxWidth()) {
             all.forEach { tool -> ToolButton(tool, open == tool.name, Modifier.weight(1f)) { setOpen(tool.name.takeIf { it != open }) } }
         }

@@ -141,7 +141,8 @@ class Camera(context: Context, private val measured: Measured) {
 
     var side by mutableStateOf(pick(front = false) ?: pick(front = true))
         private set
-    val hasOther get() = side?.let { pick(!it.front) } != null
+    /** The best camera on the other side of the phone. */
+    val other get() = side?.let { pick(!it.front) }
 
     /** Main, front, then the lenses that no zoom reaches. */
     val sides get() = listOfNotNull(pick(false), pick(true)).let { it + extras(it) }
@@ -180,9 +181,12 @@ class Camera(context: Context, private val measured: Measured) {
     private var opening = 0
     /** The [turn] that gave a frame. */
     private var seen = -1
+    private var refusals = 0
     private val proven = mutableSetOf<String>()
     private var test: MutableList<Long>? = null
-    @Volatile private var scene = false
+    /** A drawn picture: what it does says nothing about the camera. */
+    @Volatile var scene = false
+        private set
     private var drawing: Scene? = null
 
     init {
@@ -238,10 +242,6 @@ class Camera(context: Context, private val measured: Measured) {
         routes = find()
         side = routes.find { it.id == side?.id } ?: pick(side?.front ?: false) ?: pick(true)
         work.post(::update)
-    }
-
-    fun flip() {
-        side?.let { pick(!it.front) }?.let(::use)
     }
 
     fun use(to: Side) {
@@ -369,15 +369,25 @@ class Camera(context: Context, private val measured: Measured) {
                         update()
                     }
                     override fun onConfigureFailed(s: CameraCaptureSession) {
-                        if (mine == turn) fail("session refused")
+                        if (mine == turn) refused("session refused")
                     }
                 },
             )
             config.sessionParameters = request(camera).build()
             camera.createCaptureSession(config)
         } catch (e: Exception) {
-            fail(e.toString())
+            refused(e.toString())
         }
+    }
+
+    /** The preview surface may have gone at this moment, and its message is on the way. So look again before blaming the camera. */
+    private fun refused(why: String) {
+        if (refusals++ > 0) {
+            refusals = 0
+            return fail(why)
+        }
+        close()
+        after(300, ::update)
     }
 
     private fun busy(why: String) {
@@ -508,6 +518,7 @@ class Camera(context: Context, private val measured: Measured) {
             if (s !== session) return
             if (seen != turn) { // The first frame of this session.
                 seen = turn
+                refusals = 0
                 work.removeCallbacksAndMessages(this@Camera)
                 val id = opened!!.id
                 proven += id

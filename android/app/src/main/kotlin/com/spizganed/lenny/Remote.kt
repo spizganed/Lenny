@@ -34,7 +34,7 @@ fun Side.info(modes: List<Mode>): CameraInfo {
         tapFocus = tapFocus,
         modes = modes,
         controls = buildList {
-            ev?.let { add(range("ev", "Brightness", (it.lower * evStep).tidy(), (it.upper * evStep).tidy(), evStep.tidy())) }
+            ev?.let { add(range("ev", "Brightness", (it.lower * evStep).tidy(), (it.upper * evStep).tidy(), evStep.toDouble())) }
             iso?.let { add(range("iso", "ISO", it.lower, it.upper, 1.0, true)) }
             shutter?.let { add(range("shutter", "Shutter", (it.lower + 999) / 1000, minOf(it.upper, LONGEST) / 1000, 1.0, true)) }
             if (closest > 0) add(range("focus", "Focus", 0, closest.tidy(), 0.05))

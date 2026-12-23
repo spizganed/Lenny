@@ -125,7 +125,7 @@ fun Screen(app: App, allowed: Boolean, askCamera: () -> Unit) {
             if (allowed || scene) {
                 CompositionLocalProvider(LocalPalette provides OnStage) {
                     AnimatedVisibility(
-                        !live && app.camera.hasOther, Modifier.align(Alignment.BottomEnd).padding(12.dp), enter = fadeIn(tween(160)), exit = fadeOut(tween(160)),
+                        !live && app.camera.other != null, Modifier.align(Alignment.BottomEnd).padding(12.dp), enter = fadeIn(tween(160)), exit = fadeOut(tween(160)),
                     ) { FlipButton(app, OnStage.panel) }
                 }
             }

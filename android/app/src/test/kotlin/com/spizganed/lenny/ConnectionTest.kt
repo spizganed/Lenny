@@ -1,10 +1,9 @@
 package com.spizganed.lenny
 
 import org.junit.Assert.assertEquals
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 import java.io.DataInputStream
+import java.io.File
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -17,20 +16,11 @@ import kotlin.concurrent.thread
 
 /** Against a small PC on this machine. */
 class ConnectionTest {
-    @get:Rule val folder = TemporaryFolder()
     private val heard = Collections.synchronizedList(mutableListOf<Message>())
-    private lateinit var fingerprint: String
+    private val fingerprint = Connection.fingerprint(keys.getCertificate("pc").encoded)
 
     /** Answers the first message on each connection. */
     private fun pc(vararg answers: String): Int {
-        val file = folder.root.resolve("pc.p12")
-        val tool = ProcessBuilder(
-            System.getProperty("java.home") + "/bin/keytool", "-genkeypair", "-alias", "pc", "-keyalg", "EC", "-groupname", "secp256r1",
-            "-dname", "CN=pc", "-keystore", "$file", "-storetype", "PKCS12", "-storepass", "secret",
-        ).redirectErrorStream(true).start()
-        assertEquals(tool.inputStream.reader().readText(), 0, tool.waitFor())
-        val keys = KeyStore.getInstance("PKCS12").apply { load(file.inputStream(), "secret".toCharArray()) }
-        fingerprint = Connection.fingerprint(keys.getCertificate("pc").encoded)
         val managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(keys, "secret".toCharArray()) }
         val server = SSLContext.getInstance("TLSv1.3").apply { init(managers.keyManagers, null, null) }.serverSocketFactory.createServerSocket(0)
         thread(isDaemon = true) {
@@ -91,4 +81,19 @@ class ConnectionTest {
     @Test fun anUnknownReasonIsNoReason() = assertEquals(Why.Lost, connect(pc("""{"t":"bye","reason":"from_the_future"}"""), null))
 
     @Test fun otherVersion() = assertEquals(Why.Version, connect(pc(welcome.replace(":2,\"name", ":3,\"name")), null))
+
+    private companion object {
+        val keys: KeyStore by lazy {
+            val file = File.createTempFile("lenny", ".p12").apply { delete(); deleteOnExit() }
+            // A second Java does not always start on a phone.
+            for (i in 1..5) {
+                val tool = ProcessBuilder(
+                    System.getProperty("java.home") + "/bin/keytool", "-genkeypair", "-alias", "pc", "-keyalg", "EC", "-groupname", "secp256r1",
+                    "-dname", "CN=pc", "-keystore", "$file", "-storetype", "PKCS12", "-storepass", "secret",
+                ).inheritIO().start()
+                if (tool.waitFor() == 0) break
+            }
+            KeyStore.getInstance("PKCS12").apply { load(file.inputStream(), "secret".toCharArray()) }
+        }
+    }
 }

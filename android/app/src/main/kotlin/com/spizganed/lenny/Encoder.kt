@@ -33,10 +33,11 @@ class Encoder private constructor(val mode: Mode, val codec: Codec, private val 
         }
     }
 
-    fun release() = work.post {
+    fun release(done: () -> Unit = {}) = work.post {
         alive = false
         media.release()
         surface.release()
+        done()
     }
 
     fun interface Out {
@@ -64,9 +65,12 @@ class Encoder private constructor(val mode: Mode, val codec: Codec, private val 
 
         private val claimed = ConcurrentHashMap<Pair<Codec, Mode>, Boolean>()
 
-        /** `null`: no encoder takes this mode. [fast]: the camera gives more frames than the mode wants. */
-        fun open(codec: Codec, mode: Mode, bps: Int, fast: Boolean, out: Out): Encoder? {
-            for (info in encoders(codec, mode)) for (strip in 0..2) {
+        /**
+         * `null`: no encoder takes this mode. [fast]: the camera gives more frames than the mode wants.
+         * [strict]: only with all the settings we want.
+         */
+        fun open(codec: Codec, mode: Mode, bps: Int, fast: Boolean, strict: Boolean, out: Out): Encoder? {
+            for (info in encoders(codec, mode)) for (strip in 0..if (strict) 0 else 2) {
                 val media = try {
                     MediaCodec.createByCodecName(info.name)
                 } catch (e: Exception) {
@@ -84,7 +88,7 @@ class Encoder private constructor(val mode: Mode, val codec: Codec, private val 
                     Journal.add("encoder ${info.name} $mode try $strip")
                     return encoder
                 } catch (e: Exception) { // Vendors throw more than the documented ones.
-                    Journal.add("${info.name} $mode try $strip: $e")
+                    Journal.add("${info.name} $mode try $strip: ${(e as? MediaCodec.CodecException)?.diagnosticInfo ?: e}")
                     media.release()
                 }
             }

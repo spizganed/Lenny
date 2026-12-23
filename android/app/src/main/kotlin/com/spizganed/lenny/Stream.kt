@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -117,6 +118,14 @@ class Stream(
         apply()
     }
 
+    /** Before the camera changes: the next one may not have this mode. */
+    fun leave(to: Side) {
+        if (encoder == null || mode in modes(to)) return
+        val old = encoder
+        encoder = null
+        camera.feed(null) { old?.release() }
+    }
+
     fun heat(status: Int) {
         val now = if (status > heat) status else if (status <= COOL) 0 else return
         if (now == heat) return
@@ -205,12 +214,22 @@ class Stream(
         val quick = side.fast(Size(m.w, m.h)).takeIf { m.fps > 30 && !full60(side, Size(m.w, m.h)) }
         val rate = rate(m, c)
         if (old == null || !old.alive || old.mode != m || old.codec != c || fast != (quick != null)) {
-            val new = withContext(Dispatchers.IO) { Encoder.open(c, m, rate.target, quick != null, ::send) }
+            suspend fun open(strict: Boolean) = withContext(Dispatchers.IO) { Encoder.open(c, m, rate.target, quick != null, strict, ::send) }
+            // Both at once makes the shortest gap. But two large ones can be too much for the chip.
+            val new = open(strict = old != null)
+            if (new == null && old != null) {
+                val gone = CompletableDeferred<Unit>()
+                encoder = null
+                camera.feed(null) { old.release { gone.complete(Unit) } }
+                gone.await()
+                return false
+            }
             if (new == null) {
                 failed(side, m, c)
                 return false
             }
             encoder = new
+            Journal.add("mode ${m.label} $c ${if (quick != null) "high speed" else "normal"}, ${rate.target / 1000} kbit/s, camera ${side.id}")
             camera.feed(Feed(new.surface, m.fps, quick)) { old?.release() }
         }
         if (sender?.rate?.target != rate.target) {
@@ -221,7 +240,6 @@ class Stream(
         mode = m
         codec = c
         fast = quick != null
-        Journal.add("mode ${m.label} $c ${if (fast) "high speed" else "normal"}, ${now / 1000} kbit/s, camera ${side.id}")
         kbps = now / 1000
         return true
     }
@@ -255,7 +273,7 @@ class Stream(
     private fun failed(side: Side, m: Mode, c: Codec) {
         broken += Triple(side.id, m, c)
         // Heat makes good modes fail too.
-        if (heat < MODERATE) measured.failed(key(side, m, c))
+        if (heat < MODERATE && !camera.scene) measured.failed(key(side, m, c))
     }
 
     private fun stepDown(e: Encoder, why: String) {
@@ -300,10 +318,10 @@ class Stream(
             ticks = 0
             if (!e.alive || n == 0) {
                 stepDown(e, "no frames")
-            } else if (n < e.mode.fps * 3 * 0.85) {
+            } else if (n < e.mode.fps * 3 * 0.85 && !camera.scene) {
                 if (++bad == 2) stepDown(e, "$n frames in 3 s")
             } else {
-                if (bad == 0 && good != e.mode) camera.side?.let { measured.worked(key(it, e.mode, e.codec)) }
+                if (bad == 0 && good != e.mode && !camera.scene) camera.side?.let { measured.worked(key(it, e.mode, e.codec)) }
                 bad = 0
                 good = e.mode
             }

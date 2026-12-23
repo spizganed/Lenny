@@ -85,6 +85,10 @@ class Sender(
     private val out = ArrayDeque<Frame>()
     private var seq = 0
     private var waitKey = true
+    /** The last frame that left. After a drop nothing follows until the PC has it: a keyframe behind a full pipe would be late too. */
+    private var left = -1
+    private var drain = -1
+    private var drainEnd = Long.MIN_VALUE / 2
     private var asked = Long.MIN_VALUE / 2
     private var closed = false
 
@@ -96,7 +100,7 @@ class Sender(
         val n = seq++
         val t = now()
         if ((writing ?: queue.firstOrNull())?.late(t, 150) == true) late(t)
-        if (waitKey && !key) return@synchronized ask(t)
+        if (waitKey && (!key || t < drainEnd)) return@synchronized ask(t)
         waitKey = false
         queue += Frame(n, key, packet(n), t)
         lock.notifyAll()
@@ -108,6 +112,7 @@ class Sender(
         var bytes = 0
         while (out.isNotEmpty() && out.first().seq - last <= 0) bytes += out.removeFirst().bytes.size
         rate.got(t, bytes, delay)
+        if (last - drain >= 0) drainEnd = t
         // Between phone and PC there are more queues, as the one of adb. Reports come each 100 ms.
         if (!waitKey && out.firstOrNull()?.late(t, 250) == true) late(t)
     }
@@ -118,11 +123,12 @@ class Sender(
         out.clear()
         waitKey = true
         rate.down(t)
-        ask(t)
+        drain = left
+        drainEnd = t + 2000
     }
 
     private fun ask(t: Long) {
-        if (t - asked < 500) return
+        if (t - asked < 500 || t < drainEnd) return
         asked = t
         askKey()
     }
@@ -153,6 +159,7 @@ class Sender(
                 queue.removeFirst().also {
                     writing = it
                     writeStart = now()
+                    left = it.seq
                 }
             }
             write(frame.bytes)

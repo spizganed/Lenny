@@ -22,7 +22,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -180,17 +182,13 @@ class App(private val context: Context) {
     }
 
     fun flip() {
-        camera.flip()
-        moved()
+        camera.other?.let(::use)
     }
 
     fun use(side: Side) {
+        stream.leave(side)
         camera.use(side)
-        moved()
-    }
-
-    private fun moved() {
-        controls = Controls(zoom = camera.side?.factor ?: 1f)
+        controls = Controls(zoom = side.factor)
         camera.apply(controls)
         stream.apply()
         tell()
@@ -403,6 +401,8 @@ class App(private val context: Context) {
                 c.close()
                 if (connection === c) stream.detach()
             }
+            // The user disconnected: the error of the closed socket comes instead of the cancellation.
+            currentCoroutineContext().ensureActive()
             Journal.add("link ended: $why${if (toCable) ", over to the cable" else ""}")
             if (toCable) {
                 toCable = false
@@ -519,11 +519,22 @@ class App(private val context: Context) {
             field = v
         }
 
-    /** Sends the state when it is another than the last one. */
+    private var telling = false
+
+    /** Something may have changed. All changes of one moment go out as one state. */
     private fun tell() {
         val side = camera.side ?: return
         stream.rotation = ((side.orientation / 90 + (if (side.front) -turn else turn)) + rotate / 90).mod(4)
         stream.mirror = mirror
+        if (telling) return
+        telling = true
+        scope.launch {
+            telling = false
+            send(side)
+        }
+    }
+
+    private fun send(side: Side) {
         val c = connection?.takeIf { (link as? Link.Live)?.lost == false } ?: return
         val health = if (stream.tooHot) Health.TooHot else camera.health
         if (health != toldHealth) c.send(Message.Status(health))
