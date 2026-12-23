@@ -1,0 +1,7 @@
+<!-- Up to 48 px: thicker lines on whole pixels. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect width="32" height="32" rx="7" fill="#0B0C0F"/>
+  <path fill="#fff" d="M6 6h6v2H8v4H6zM20 6h6v6h-2V8h-4zM24 20h2v6h-6v-2h4z"/>
+  <path fill="#3B82F6" d="M6 16h2v8h8v2H6z"/>
+  <circle cx="16" cy="16" r="5" fill="none" stroke="#3B82F6" stroke-width="2.4"/>
+</svg>
