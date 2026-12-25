@@ -1,25 +1,20 @@
-//! Settings, and the guide of the first start.
+//! What lies over the window: the settings, and the guide of the first start.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Bounds, Context, Div, Window, canvas, div, fill, point, px, size, transparent_black};
-use lenny_engine::{CameraStatus, Command, Fit, Link, Output, Set, Snapshot};
+use gpui_kit::{AnyElement, Bounds, Context, Div, Window, canvas, div, fill, point, px, size};
+use lenny_engine::{CameraStatus, Snapshot};
 
 use crate::app::Lenny;
 use crate::assets;
-use crate::background;
 use crate::cat::Cat;
 use crate::connect::qr;
-use crate::look::{Look, Motion, Palette, Theme, white};
-use crate::parts::{button, card, col, icon, paint_mark, round_button, row, segments, switch, tap, title, txt};
-use crate::prefs::Prefs;
+use crate::look::{Motion, Palette, white};
+use crate::parts::{button, col, icon, paint_mark, row, tap, title, txt};
 use crate::puppet::Mood;
 
-const SIZES: [(u32, u32, &str); 3] = [(1280, 720, "720p"), (1920, 1080, "1080p"), (3840, 2160, "4K")];
 /// The newest phone app. The release workflow keeps the name.
 const APK: &str = "https://github.com/spizganed/Lenny/releases/latest/download/Lenny-Android.apk";
 const DOWNLOAD: &str = "https://github.com/spizganed/Lenny/releases/latest";
-
-type Pick = Box<dyn Fn(&mut Lenny, usize, &mut Context<Lenny>)>;
 
 impl Lenny {
     pub fn panels(
@@ -32,175 +27,13 @@ impl Lenny {
         let mut all = Vec::new();
         let t = self.springs.to("settings", if self.settings { 1. } else { 0. }, Motion::PART, window);
         if t > 0.002 {
-            all.push(self.settings_panel(snap, t, p, window, cx));
+            all.push(self.settings_page(snap, t, p, window, cx));
         }
         let g = self.springs.to("guide", if self.guide.is_some() { 1. } else { 0. }, Motion::FADE, window);
         if g > 0.002 {
             all.push(self.guide_page(snap, g, p, window, cx));
         }
         all
-    }
-
-    fn settings_panel(
-        &mut self,
-        snap: &Snapshot,
-        t: f32,
-        p: &Palette,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let this = cx.entity();
-        let out = snap.output;
-        let mut choice = |id: &'static str, items: Vec<&'static str>, on: usize, pick: Pick| {
-            let at = self.springs.to(id, on as f32, Motion::PART, window);
-            let this = this.clone();
-            div().p(px(4.)).mt(px(6.)).mb(px(14.)).rounded_full().bg(p.control).child(segments(
-                id,
-                items.into_iter().map(Into::into).collect(),
-                Some(on),
-                at,
-                38.,
-                p,
-                move |i, _, cx| this.update(cx, |t, cx| pick(t, i, cx)),
-            ))
-        };
-        let theme = choice(
-            "theme",
-            Theme::ALL
-                .map(|t| match t {
-                    Theme::Oled => "OLED",
-                    Theme::Dark => "Dark",
-                    Theme::Light => "Light",
-                })
-                .into(),
-            Theme::ALL.iter().position(|t| *t == self.prefs.theme).unwrap_or(0),
-            Box::new(|this, i, cx| {
-                this.prefs.theme = Theme::ALL[i];
-                cx.set_global(Look(this.prefs.theme.palette()));
-                this.save();
-                cx.refresh_windows();
-            }),
-        );
-        let output = |o: Output| Command::Output(o);
-        let sizes = choice(
-            "size",
-            SIZES.map(|s| s.2).into(),
-            SIZES.iter().position(|s| (s.0, s.1) == (out.w, out.h)).unwrap_or(1),
-            Box::new(move |this, i, _| this.engine.send(output(Output { w: SIZES[i].0, h: SIZES[i].1, ..out }))),
-        );
-        let rate = choice(
-            "rate",
-            vec!["30 fps", "60 fps"],
-            usize::from(out.fps > 30),
-            Box::new(move |this, i, _| this.engine.send(output(Output { fps: [30, 60][i], ..out }))),
-        );
-        let shape = choice(
-            "fit",
-            vec!["Show all of it", "Fill the frame"],
-            usize::from(out.fit == Fit::Fill),
-            Box::new(move |this, i, _| this.engine.send(output(Output { fit: [Fit::Bars, Fit::Fill][i], ..out }))),
-        );
-        let lock = match &snap.link {
-            Link::Live(live) => {
-                let on = live.state.lock_turn;
-                let at = self.springs.to("lock", if on { 1. } else { 0. }, Motion::TOUCH, window);
-                Some(switch("lock", "Hold rotation when the phone turns", on, at, p).mx(px(-10.)).on_click(
-                    cx.listener(move |this, _, _, cx| this.set(Set { lock_turn: Some(!on), ..Default::default() }, cx)),
-                ))
-            }
-            _ => None,
-        };
-        let mut toggle = |id: &'static str, label: &'static str, on: bool, turn: fn(&mut Prefs)| {
-            let at = self.springs.to(id, if on { 1. } else { 0. }, Motion::TOUCH, window);
-            switch(id, label, on, at, p).mx(px(-10.)).on_click(cx.listener(move |this, _, _, cx| {
-                turn(&mut this.prefs);
-                this.save();
-                cx.notify();
-            }))
-        };
-        let stay = background::has_tray()
-            .then(|| toggle("stay", "Keep running when closed", self.prefs.stay, |p| p.stay = !p.stay));
-        let autostart = toggle("autostart", "Start with the computer", self.prefs.autostart, |p| {
-            p.autostart = !p.autostart;
-            if let Err(e) = background::autostart(p.autostart) {
-                log::warn!("start with the computer: {e}");
-                p.autostart = !p.autostart;
-            }
-        });
-        let cat = toggle("the-cat", "The cat", self.prefs.cat, |p| p.cat = !p.cat);
-        let updates = toggle("updates", "Check every day", self.prefs.updates, |p| p.updates = !p.updates);
-        let [updates, help, about] = self.help_part(updates.into_any_element(), p, cx);
-        let obs = self.obs_line(p, cx);
-        let small = |text: &'static str| txt(text, 13., 500, p.muted);
-        let known = snap.known.iter().enumerate().map(|(i, k)| {
-            let id = k.id.clone();
-            row()
-                .h(px(44.))
-                .gap(px(10.))
-                .child(icon(assets::PHONE, 18., p.muted))
-                .child(txt(k.name.clone(), 15., 500, p.text).flex_1().truncate())
-                .child(
-                    tap(row(), ("forget", i), format!("Forget {}", k.name), transparent_black(), p)
-                        .h(px(32.))
-                        .px(px(12.))
-                        .rounded_full()
-                        .child(txt("Forget", 13., 600, p.danger))
-                        .on_click(cx.listener(move |this, _, _, _| this.engine.send(Command::Forget(id.clone())))),
-                )
-        });
-        let look = card("Look", p).child(small("Theme").mt(px(10.))).child(theme).child(cat);
-        let camera = card("Camera in other apps", p)
-            .child(small("Size").mt(px(10.)))
-            .child(sizes)
-            .child(rate)
-            .child(small("When the shape is different"))
-            .child(shape)
-            .children(lock);
-        let computer = card("On this computer", p).child(autostart).children(stay).children(obs);
-        let phones = (!snap.known.is_empty()).then(|| card("Phones", p).children(known));
-        // Side by side as far as there is room: at the usual size nothing scrolls.
-        let room = f32::from(window.viewport_size().width);
-        let mut columns = vec![
-            col().child(look).child(camera),
-            col().child(computer).children(phones).child(updates),
-            col().child(help).child(about),
-        ];
-        let fit = ((room - 32.) / 290.).floor().clamp(1., 3.) as usize;
-        while columns.len() > fit {
-            let last = columns.pop();
-            let at = columns.len() - 1;
-            let before = std::mem::replace(&mut columns[at], col());
-            columns[at] = before.children(last);
-        }
-        let wide = 340. * fit as f32 + 14. * (fit as f32 - 1.);
-        let head = row().justify_between().child(title("Settings", 24., p.text)).child(
-            round_button("close", assets::CLOSE, "Close", 36., false, p.control, p).on_click(cx.listener(
-                |this, _, _, cx| {
-                    this.settings = false;
-                    cx.notify();
-                },
-            )),
-        );
-        let columns = columns.into_iter().map(|c| c.flex_1().flex_basis(px(0.)).min_w(px(0.)));
-        // Not the scrolling box itself: that one would squeeze its rows instead of scrolling.
-        let all = col()
-            .w_full()
-            .max_w(px(wide))
-            .child(head)
-            .child(div().flex().flex_row().items_start().gap(px(14.)).children(columns));
-        div()
-            .id("settings-page")
-            .absolute()
-            .top(px(crate::app::BAR + 16. * (1. - t)))
-            .left_0()
-            .right_0()
-            .bottom_0()
-            .opacity(t.clamp(0., 1.))
-            .occlude()
-            .overflow_y_scroll()
-            .bg(p.page)
-            .child(div().flex().flex_row().justify_center().px(px(16.)).pt(px(4.)).pb(px(16.)).child(all))
-            .into_any_element()
     }
 
     /// Three pages. The mark of the app is the picture on each: it opens into
@@ -284,6 +117,8 @@ impl Lenny {
         };
         let extra: AnyElement = match page {
             1 => tap(row(), "open", "Open the release page", p.control, p)
+                .border_1()
+                .border_color(p.border)
                 .h(px(40.))
                 .mt(px(12.))
                 .px(px(18.))

@@ -1,16 +1,18 @@
 //! Small shared pieces: the parts of `Parts.kt`, for a mouse.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, CursorStyle, Div, ElementId, EventEmitter, FontWeight, Hsla, MouseButton,
-    MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Render, Role, ScrollDelta, SharedString, Stateful, Window,
-    canvas, div, fill, point, px, relative, size, svg, transparent_black,
+    AnyElement, App, Bounds, Context, Div, ElementId, EventEmitter, FontWeight, Hsla, KeyDownEvent, MouseButton,
+    MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Render, Role, SharedString, Stateful, Window, canvas, div, fill,
+    point, px, relative, size, svg, transparent_black,
 };
 use std::time::Instant;
 
-use crate::look::{DISPLAY, LONGEST_STEP, Motion, Palette, Soft, cobalt, white};
+use crate::look::{DISPLAY, Palette, cobalt, white};
 
 pub fn txt(text: impl Into<SharedString>, px_: f32, weight: u16, color: Hsla) -> Div {
     div().text_size(px(px_)).font_weight(FontWeight(weight as f32)).text_color(color).child(text.into())
@@ -68,6 +70,7 @@ pub fn round_button(
         .flex_shrink_0()
         .rounded_full()
         .child(icon(path, side * 0.45, front))
+        .tooltip(move |window, cx| Tooltip::new(name).build(window, cx))
 }
 
 pub fn button(id: &'static str, label: impl Into<SharedString>, main: bool, p: &Palette) -> Stateful<Div> {
@@ -125,37 +128,27 @@ pub fn segments(
         }))
 }
 
-/// A group of settings with its name.
-pub fn card(name: &'static str, p: &Palette) -> Div {
-    col()
-        .mt(px(14.))
+/// A button in a row of settings.
+pub fn small(id: impl Into<ElementId>, label: impl Into<SharedString>, color: Hsla, p: &Palette) -> Stateful<Div> {
+    let label = label.into();
+    tap(row().justify_center(), id, label.clone(), p.control, p)
+        .h(px(34.))
         .px(px(16.))
-        .py(px(12.))
-        .rounded(px(20.))
-        .bg(p.panel)
-        .border_1()
-        .border_color(p.border)
-        .child(txt(name, 13., 600, p.muted))
+        .flex_shrink_0()
+        .rounded(px(10.))
+        .child(txt(label, 13., 600, color))
 }
 
-pub fn switch(id: &'static str, label: &'static str, on: bool, at: f32, p: &Palette) -> Stateful<Div> {
-    let track = mix(p.border, cobalt(), at.clamp(0., 1.));
-    tap(row().justify_between(), id, label, transparent_black(), p)
+pub fn switch(id: &'static str, name: &'static str, on: bool, at: f32, p: &Palette) -> Stateful<Div> {
+    tap(div(), id, name, mix(p.border, cobalt(), at.clamp(0., 1.)), p)
         .role(Role::Switch)
         .aria_toggled(on.into())
-        .h(px(48.))
-        .px(px(10.))
-        .rounded(px(12.))
-        .child(txt(label, 15., 500, p.text))
-        .child(
-            div()
-                .relative()
-                .w(px(46.))
-                .h(px(28.))
-                .rounded_full()
-                .bg(track)
-                .child(div().absolute().top(px(4.)).left(px(4. + 18. * at)).size(px(20.)).rounded_full().bg(white())),
-        )
+        .relative()
+        .flex_shrink_0()
+        .w(px(42.))
+        .h(px(24.))
+        .rounded_full()
+        .child(div().absolute().top(px(3.)).left(px(3. + 18. * at)).size(px(18.)).rounded_full().bg(white()))
 }
 
 /// The app icon in any shape inside `frame`: the corners stretch apart, `ring`
@@ -239,163 +232,105 @@ pub fn clock() -> f32 {
     (START.elapsed().as_millis() % 3_600_000) as f32 / 1000.
 }
 
-/// A ruler under a fixed needle. It follows the pointer, glides after a
-/// flick, and settles on a mark. The wheel moves it mark by mark.
-pub struct Dial {
+/// Drag, click, or the arrow keys. It stands on marks.
+pub struct Slider {
     count: usize,
-    major: usize,
-    soft: Soft,
-    /// Where it settles. `None` while held or gliding.
-    goal: Option<f32>,
-    held: Option<(f32, Instant)>,
     index: usize,
-    last: Instant,
+    held: bool,
+    /// The phone sets it. It only shows where.
+    quiet: bool,
+    /// Left edge and width on the screen.
+    place: Rc<Cell<(f32, f32)>>,
 }
 
 pub struct Turned(pub usize);
-impl EventEmitter<Turned> for Dial {}
+impl EventEmitter<Turned> for Slider {}
 
-const GAP: f32 = 13.;
+const THUMB: f32 = 14.;
 
-impl Dial {
-    pub fn new(count: usize, major: usize, index: usize) -> Self {
-        let soft = Soft { at: index as f32, speed: 0. };
-        Self { count, major, soft, goal: Some(index as f32), held: None, index, last: Instant::now() }
+impl Slider {
+    pub fn new(count: usize, index: usize) -> Self {
+        Self { count, index, held: false, quiet: false, place: Rc::default() }
     }
 
     /// The value also changes from outside: from the phone, or a reset to Auto.
-    pub fn follow(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index != self.index && self.held.is_none() && self.goal.is_some() {
+    pub fn follow(&mut self, index: usize, quiet: bool, cx: &mut Context<Self>) {
+        if (index != self.index || quiet != self.quiet) && !self.held {
+            (self.index, self.quiet) = (index, quiet);
+            cx.notify();
+        }
+    }
+
+    fn go(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index != self.index {
             self.index = index;
-            self.goal = Some(index as f32);
+            cx.emit(Turned(index));
             cx.notify();
         }
     }
 
-    fn end(&self) -> f32 {
-        self.count.saturating_sub(1) as f32
-    }
-
-    fn report(&mut self, cx: &mut Context<Self>) {
-        let now = self.soft.at.round().clamp(0., self.end()) as usize;
-        if now != self.index {
-            self.index = now;
-            cx.emit(Turned(now));
-        }
-    }
-
-    fn advance(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let dt = self.last.elapsed().as_secs_f32().min(LONGEST_STEP);
-        self.last = Instant::now();
-        if self.held.is_some() {
-            return;
-        }
-        let moving = match self.goal {
-            Some(goal) => self.soft.step(goal, dt, Motion::PART, 0.002),
-            None => {
-                self.soft.at += self.soft.speed * dt;
-                self.soft.speed *= (-4.5 * dt).exp();
-                if self.soft.speed.abs() < 3. || self.soft.at < 0. || self.soft.at > self.end() {
-                    self.goal = Some(self.soft.at.round().clamp(0., self.end()));
-                }
-                self.report(cx);
-                true
-            }
-        };
-        if moving {
-            window.request_animation_frame();
-        }
-    }
-
-    fn drag(&mut self, x: f32, cx: &mut Context<Self>) {
-        let Some((from, when)) = self.held else { return };
-        let over = self.soft.at < 0. || self.soft.at > self.end();
-        let step = (from - x) / GAP * if over { 0.3 } else { 1. };
-        let dt = when.elapsed().as_secs_f32().max(0.001);
-        self.soft.at += step;
-        self.soft.speed += (step / dt - self.soft.speed) * 0.35;
-        self.held = Some((x, Instant::now()));
-        self.report(cx);
-        cx.notify();
-    }
-
-    fn release(&mut self, cx: &mut Context<Self>) {
-        if let Some((_, when)) = self.held.take() {
-            // Held still before the release: no flick.
-            if when.elapsed().as_millis() > 60 {
-                self.soft.speed = 0.;
-            }
-            self.goal = None;
-            cx.notify();
-        }
+    fn drag(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let (left, width) = self.place.get();
+        let at = ((f32::from(x) - left - THUMB / 2.) / (width - THUMB).max(1.)).clamp(0., 1.);
+        self.go((at * self.count.saturating_sub(1) as f32).round() as usize, cx);
     }
 }
 
-impl Render for Dial {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.advance(window, cx);
-        let p = crate::look::on_stage();
-        let (at, count, major) = (self.soft.at, self.count, self.major);
-        let this = cx.entity();
+impl Render for Slider {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = crate::look::palette(cx);
+        let at = self.index as f32 / self.count.saturating_sub(1).max(1) as f32;
+        let (this, place, quiet) = (cx.entity(), self.place.clone(), self.quiet);
         div()
-            .id("dial")
-            .h(px(56.))
+            .id("slider")
+            .h(px(22.))
             .w_full()
-            .cursor(CursorStyle::ResizeLeftRight)
+            .rounded(px(6.))
+            .cursor_pointer()
+            .tab_index(0)
+            .role(Role::Slider)
+            .focus_visible(move |s| s.border_1().border_color(p.accent))
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                match e.keystroke.key.as_str() {
+                    "left" | "down" => this.go(this.index.saturating_sub(1), cx),
+                    "right" | "up" => this.go((this.index + 1).min(this.count.saturating_sub(1)), cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &gpui_kit::MouseDownEvent, _, cx| {
-                    this.held = Some((e.position.x.into(), Instant::now()));
-                    this.soft.speed = 0.;
-                    cx.notify();
+                    this.held = true;
+                    this.drag(e.position.x, cx);
                 }),
             )
-            .on_scroll(cx.listener(|this, e: &gpui_kit::ScrollEvent, _, cx| {
-                let up = match e.delta {
-                    ScrollDelta::Lines(l) | ScrollDelta::Pages(l) => l.y + l.x,
-                    ScrollDelta::Pixels(d) => f32::from(d.y + d.x) / 24.,
-                };
-                let from = this.goal.unwrap_or(this.soft.at);
-                let to = (from + up).clamp(0., this.end());
-                // Pixels add up to a mark, lines are whole marks.
-                this.goal = Some(if !matches!(e.delta, ScrollDelta::Pixels(_)) { to.round() } else { to });
-                let now = to.round() as usize;
-                if now != this.index {
-                    this.index = now;
-                    cx.emit(Turned(now));
-                }
-                cx.stop_propagation();
-                cx.notify();
-            }))
             .child(
                 canvas(
                     |_, _, _| (),
                     move |b, _, window, _| {
-                        let mid = f32::from(b.center().x);
-                        let y = f32::from(b.center().y);
-                        let half = f32::from(b.size.width) / 2.;
-                        let reach = (half / GAP) as i32 + 1;
-                        let mut bar = |x: f32, w: f32, h: f32, c: Hsla| {
-                            let b = Bounds::new(point(px(x - w / 2.), px(y - h / 2.)), size(px(w), px(h)));
-                            window.paint_quad(fill(b, c).corner_radii(px(w / 2.)));
+                        let (left, width) = (f32::from(b.left()), f32::from(b.size.width));
+                        place.set((left, width));
+                        let (y, x) = (f32::from(b.center().y), left + THUMB / 2. + at * (width - THUMB));
+                        let mut bar = |from: f32, to: f32, h: f32, c: Hsla| {
+                            let b = Bounds::new(point(px(from), px(y - h / 2.)), size(px((to - from).max(0.)), px(h)));
+                            window.paint_quad(fill(b, c).corner_radii(px(h / 2.)));
                         };
-                        for i in (at.round() as i32 - reach).max(0)..=(at.round() as i32 + reach).min(count as i32 - 1)
-                        {
-                            let x = mid + (i as f32 - at) * GAP;
-                            let far = ((x - mid).abs() / half).min(1.);
-                            let big = (i as usize).is_multiple_of(major);
-                            let (h, a) = if big { (20., 0.9) } else { (12., 0.45) };
-                            bar(x, 1.5, h, p.text.opacity((1. - far * far) * a));
-                        }
-                        bar(mid, 3., 34., p.accent);
+                        bar(left, left + width, 4., p.border);
+                        bar(left, x, 4., if quiet { p.muted.opacity(0.5) } else { p.accent });
+                        bar(x - THUMB / 2., x + THUMB / 2., THUMB, if quiet { p.muted } else { p.accent });
                         // Always there, not only while held: a quick press can end
-                        // before the next frame. The pointer may leave the dial.
+                        // before the next frame. The pointer may leave the slider.
                         let t = this.clone();
                         window.on_mouse_event(move |e: &MouseMoveEvent, _, _, cx| {
-                            t.update(cx, |t, cx| t.drag(e.position.x.into(), cx));
+                            t.update(cx, |t, cx| {
+                                if t.held {
+                                    t.drag(e.position.x, cx);
+                                }
+                            });
                         });
                         let t = this.clone();
-                        window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| t.update(cx, |t, cx| t.release(cx)));
+                        window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| t.update(cx, |t, _| t.held = false));
                     },
                 )
                 .size_full(),

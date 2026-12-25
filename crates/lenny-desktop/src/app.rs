@@ -1,30 +1,34 @@
 //! The window: the top bar, the picture, and what lies over it.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_channel::Receiver;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Entity, MouseMoveEvent, Render, Subscription, Window, div, px, transparent_black};
-use lenny_engine::{Camera, Command, Crop, Engine, Link, Live, Set, Snapshot, State, Status};
+use gpui_kit::{
+    AnyElement, Context, Entity, FocusHandle, KeyDownEvent, MouseMoveEvent, Render, Subscription, Window, div, px,
+    transparent_black,
+};
+use lenny_engine::{Camera, Command, Engine, Link, Live, Set, Snapshot, State, Status};
 
 use crate::assets;
 use crate::cat::Cat;
 use crate::help::Help;
-use crate::look::{Look, Motion, Palette, Springs, TEXT, palette};
-use crate::parts::{Dial, button, col, icon, logo, round_button, row, spinner, title, txt};
+use crate::live::{Do, PANEL, ROOMY};
+use crate::look::{Look, Motion, Palette, Springs, TEXT, cobalt, palette, white};
+use crate::parts::{Slider, button, col, icon, logo, round_button, row, spinner, tap, title, txt};
 use crate::prefs::Prefs;
 use crate::puppet::Mood;
+use crate::settings::Section;
 use crate::stage::{Given, Stage};
 
-/// Controls over the picture hide after this time without a move of the pointer.
-const HIDE: Duration = Duration::from_secs(3);
 /// How long a value of the user stays before the one of the phone shows again.
 const MINE: Duration = Duration::from_millis(700);
 pub const BAR: f32 = 48.;
-/// Width of the controls.
-pub const DOCK: f32 = 400.;
+/// The bar with the numbers.
+pub const STATUS: f32 = 28.;
 
 pub struct Lenny {
     pub engine: Arc<dyn Engine>,
@@ -36,18 +40,22 @@ pub struct Lenny {
     pub springs: Springs,
     pub prefs: Prefs,
     pub dir: PathBuf,
-    /// The control with the open dial.
-    pub open: Option<String>,
-    pub dial: Option<(String, Entity<Dial>, Subscription)>,
+    /// By control, with the values it stands on.
+    pub sliders: HashMap<String, (Vec<f64>, Entity<Slider>, Subscription)>,
+    /// The controls lie over the picture, in a small window.
+    pub over: bool,
     pub settings: bool,
-    pub details: bool,
+    pub section: Section,
+    pub phones_open: Option<bool>,
+    /// The first of two clicks on Forget.
+    pub sure_phone: Option<String>,
+    focus: FocusHandle,
     pub framing: bool,
     pub guide: Option<usize>,
     /// The first of two clicks on Disconnect.
     pub sure: Option<Instant>,
     /// Changes on the way to the phone, drawn at once.
     pub mine: Option<(Set, Instant)>,
-    moved: Instant,
     /// A command with admin rights runs.
     pub fixing: bool,
     pub help: Help,
@@ -60,9 +68,11 @@ impl Lenny {
         dir: PathBuf,
         // A demo has no log and asks nobody for updates.
         real: bool,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
         let prefs = Prefs::load(&dir);
         cx.set_global(Look(prefs.theme.palette()));
         cx.spawn(async move |this, cx| {
@@ -83,14 +93,16 @@ impl Lenny {
             guide: (!prefs.guided).then_some(0),
             prefs,
             dir,
-            open: None,
-            dial: None,
+            sliders: HashMap::new(),
+            over: false,
             settings: false,
-            details: false,
+            section: Section::default(),
+            phones_open: None,
+            sure_phone: None,
+            focus,
             framing: false,
             sure: None,
             mine: None,
-            moved: Instant::now(),
             fixing: false,
             help: Help::default(),
         };
@@ -174,36 +186,26 @@ impl Lenny {
             .gap(px(4.))
             .pr(px(6.))
             .when_some(live, |el, live| {
-                let state = self.state(live);
-                let (path, name) = if state.paused {
-                    (assets::PLAY, "Show my camera again")
-                } else {
-                    (assets::PAUSE, "Pause, camera off")
-                };
-                el.child(round_button("pause", path, name, side, state.paused, none, p).on_click(cx.listener(
-                    move |this, _, _, cx| this.set(Set { paused: Some(!state.paused), ..Default::default() }, cx),
-                )))
-                .child(
-                    round_button("frame", assets::FRAME, "Frame a part of the picture", side, self.framing, none, p)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.framing = !this.framing;
-                            cx.notify();
-                        })),
+                let paused = self.state(live).paused;
+                let (path, name) = if paused { (assets::PLAY, "Go on") } else { (assets::PAUSE, "Pause") };
+                let (back, front) = if paused { (cobalt(), white()) } else { (p.control, p.text) };
+                el.child(
+                    tap(row(), "pause", name, back, p)
+                        .border_1()
+                        .border_color(p.border)
+                        .h(px(side))
+                        .px(px(12.))
+                        .mr(px(6.))
+                        .gap(px(8.))
+                        .rounded_full()
+                        .child(icon(path, 15., front))
+                        .when(!narrow, |el| el.child(txt(name, 13., 600, front)))
+                        .on_click(cx.listener(|this, _, _, cx| this.act(Do::Pause, cx))),
                 )
-                .when(!narrow, |el| {
-                    el.child(round_button("mirror", assets::MIRROR, "Mirror", side, state.mirror, none, p).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.set(Set { mirror: Some(!state.mirror), ..Default::default() }, cx)
-                        }),
-                    ))
-                    .child(
-                        round_button("turn", assets::TURN, "Turn the picture", side, false, none, p).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.set(Set { rotate: Some((state.rotate + 90) % 360), ..Default::default() }, cx)
-                            }),
-                        ),
-                    )
-                })
+                .child(
+                    round_button("panel", assets::PANEL, "Controls (H)", side, false, none, p)
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx))),
+                )
             })
             .child(
                 round_button("settings", assets::SETTINGS, "Settings", side, false, none, p)
@@ -215,21 +217,59 @@ impl Lenny {
                     })),
             )
             .when(live.is_some(), |el| el.child(self.end_button(side, p, cx)));
-        let middle = row().absolute().inset_0().justify_center().children(live.map(|l| self.pill(l, narrow, p, cx)));
-        div()
-            .relative()
-            .flex_shrink_0()
-            .child(
-                gpui_kit::component::TitleBar::new()
-                    .h(px(BAR))
-                    .pl(px(16.))
-                    .bg(p.page)
-                    .border_color(none)
-                    .text_color(p.text)
-                    .child(left)
-                    .child(right),
-            )
-            .child(middle)
+        div().relative().flex_shrink_0().child(
+            gpui_kit::component::TitleBar::new()
+                .h(px(BAR))
+                .pl(px(16.))
+                .bg(p.page)
+                .border_color(none)
+                .text_color(p.text)
+                .child(left)
+                .child(right),
+        )
+    }
+
+    fn toggle_panel(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if f32::from(window.viewport_size().width) < ROOMY {
+            self.over = !self.over;
+        } else {
+            self.prefs.panel = !self.prefs.panel;
+            self.save();
+        }
+        cx.notify();
+    }
+
+    /// `KEYS` in settings.rs lists them.
+    fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let (key, m) = (e.keystroke.key.as_str(), e.keystroke.modifiers);
+        match key {
+            "f11" => return window.toggle_fullscreen(),
+            "," if m.control || m.platform => self.settings = !self.settings,
+            "escape" if self.leave_help_page() => {}
+            "escape" if self.guide.is_some() && self.prefs.guided => self.guide = None,
+            "escape" if self.settings => self.settings = false,
+            "escape" if self.framing => self.framing = false,
+            "escape" if self.over => self.over = false,
+            "escape" if window.is_fullscreen() => return window.toggle_fullscreen(),
+            _ if m.control || m.alt || m.platform || self.settings || self.guide.is_some() => return,
+            "+" | "=" => return self.act(Do::Zoom(1.1), cx),
+            "-" => return self.act(Do::Zoom(1. / 1.1), cx),
+            // The others are switches: a key that is held must not flicker.
+            _ if e.is_held => return,
+            "h" => return self.toggle_panel(window, cx),
+            "p" => return self.act(Do::Pause, cx),
+            "m" => return self.act(Do::Mirror, cx),
+            "r" => return self.act(Do::Rotate, cx),
+            "c" => return self.act(Do::Crop, cx),
+            "l" => return self.act(Do::Light, cx),
+            "f" => return self.act(Do::Flip, cx),
+            "0" => return self.act(Do::Reset, cx),
+            _ => match key.parse::<usize>() {
+                Ok(n) if n > 0 => return self.act(Do::Lens(n - 1), cx),
+                _ => return,
+            },
+        }
+        cx.notify();
     }
 
     /// Two clicks: one by accident must not end a call.
@@ -259,9 +299,9 @@ impl Lenny {
     }
 
     /// What stands in place of the picture.
-    fn no_picture(&self, live: &Live, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn no_picture(&self, live: &Live, right: f32, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.state(live).paused {
-            return Some(self.paused(live, cx));
+            return Some(self.paused(live, right, cx));
         }
         let (head, body) = match live.status {
             Status::Live if self.stage_empty(live) => ("Starting the camera", ""),
@@ -276,6 +316,7 @@ impl Lenny {
             col()
                 .absolute()
                 .inset_0()
+                .right(px(right))
                 .items_center()
                 .justify_center()
                 .gap(px(8.))
@@ -286,7 +327,7 @@ impl Lenny {
         )
     }
 
-    fn paused(&self, live: &Live, cx: &mut Context<Self>) -> AnyElement {
+    fn paused(&self, live: &Live, right: f32, cx: &mut Context<Self>) -> AnyElement {
         let p = crate::look::on_stage();
         let seen =
             if live.state.cat { "Others see a sleeping cat" } else { "Others see \u{201c}Be right back\u{201d}" };
@@ -296,6 +337,7 @@ impl Lenny {
         col()
             .absolute()
             .inset_0()
+            .right(px(right))
             .items_center()
             .justify_center()
             .gap(px(8.))
@@ -326,7 +368,11 @@ impl Render for Lenny {
             _ => None,
         };
         if live.is_none() {
-            (self.framing, self.details, self.open, self.sure, self.mine) = (false, false, None, None, None);
+            (self.framing, self.over, self.sure, self.mine) = (false, false, None, None);
+        }
+        // A button that had the focus is gone: the keys must still work.
+        if window.focused(cx).is_none() {
+            window.focus(&self.focus, cx);
         }
         // A window that draws its own frame has a clear border for the shadow.
         let edge = match window.window_decorations() {
@@ -339,15 +385,11 @@ impl Render for Lenny {
         let (w, h) = (f32::from(room.width) - edge, f32::from(room.height) - edge - BAR);
         let narrow = w < 620.;
 
-        // Room next to the picture: the controls stand there. Else they lie
-        // over it, and hide while the pointer rests.
-        let shape = live.map_or(1., |l| {
-            let c = if self.framing { Crop::default() } else { snap.crop };
-            l.size.0.max(1) as f32 / l.size.1.max(1) as f32 * (c.w / c.h) as f32
-        });
-        let beside = w - (h * shape).min(w) >= DOCK + 48.;
-        let tiny = w < 480. || h < 360.;
-        let awake = self.moved.elapsed() < HIDE || self.open.is_some() || self.details;
+        // The controls stand beside the picture. In a small window they lie over it, when asked for.
+        let roomy = w >= ROOMY;
+        let panel = if live.is_some() && if roomy { self.prefs.panel } else { self.over } { 1. } else { 0. };
+        let right = if roomy { PANEL * panel } else { 0. };
+        let panel = self.springs.to("panel", panel, Motion::PART, window);
         let given = live.map_or(Given::default(), |l| {
             let state = self.state(l);
             let camera = self.camera(l);
@@ -362,7 +404,7 @@ impl Render for Lenny {
                 tap_focus: camera.is_some_and(|c| c.tap_focus),
                 point: state.point.map(|p| (p.x, p.y)),
                 out: snap.output.w as f32 / snap.output.h.max(1) as f32,
-                right: if beside && !tiny { DOCK + 32. } else { 0. },
+                right,
             }
         });
         self.stage.update(cx, |s, cx| {
@@ -373,16 +415,6 @@ impl Render for Lenny {
         });
 
         let grow = self.springs.to("grow", if live.is_some() { 1. } else { 0. }, Motion::SCENE, window);
-        let shown = self.springs.to(
-            "controls",
-            if live.is_some_and(|l| !self.state(l).paused) && !tiny && (awake || beside) && !self.framing {
-                1.
-            } else {
-                0.
-            },
-            Motion::PART,
-            window,
-        );
         let body = div()
             .relative()
             .flex_1()
@@ -395,11 +427,11 @@ impl Render for Lenny {
                     .opacity(grow.clamp(0., 1.))
                     .when(grow > 0.001, |el| el.child(self.stage.clone())),
             )
-            .children(live.and_then(|l| self.no_picture(l, &p, cx)))
+            .children(live.and_then(|l| self.no_picture(l, right, &p, cx)))
             .when(grow < 0.999, |el| el.child(self.connect(&snap, grow, w, h, &p, window, cx)))
-            .when_some(live.filter(|_| shown > 0.001), |el, l| el.child(self.dock(l, beside, shown, window, cx)))
-            .when(self.framing, |el| el.child(self.frame_bar(&snap, cx)))
-            .when_some(live.filter(|_| self.details), |el, l| el.child(self.details_card(l, window, cx)));
+            .when(self.framing, |el| el.child(self.frame_bar(&snap, right, cx)))
+            .when_some(live.filter(|_| panel > 0.001), |el, l| el.child(self.side_panel(l, panel, &p, window, cx)));
+        let status = live.filter(|_| h > 300.).map(|l| self.status_bar(l, &snap, w, &p, cx));
 
         let news = if live.is_none() && self.guide.is_none() { self.news(&p, cx) } else { None };
         let bar = self.top_bar(live, narrow, &p, cx).into_any_element();
@@ -411,32 +443,14 @@ impl Render for Lenny {
             .font_family(TEXT)
             .bg(p.page)
             .text_color(p.text)
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key))
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
                 this.cat.update(cx, |c, _| c.point_at(Some(e.position)));
-                let was = this.moved.elapsed();
-                this.moved = Instant::now();
-                if was >= HIDE {
-                    cx.notify();
-                }
-                // One timer at a time is enough.
-                if was > Duration::from_millis(500) {
-                    cx.spawn(async move |this, cx| {
-                        loop {
-                            cx.background_executor().timer(HIDE + Duration::from_millis(50)).await;
-                            let rests = this.update(cx, |this, cx| {
-                                cx.notify();
-                                this.moved.elapsed() >= HIDE
-                            });
-                            if rests.unwrap_or(true) {
-                                break;
-                            }
-                        }
-                    })
-                    .detach();
-                }
             }))
             .child(bar)
             .child(body)
+            .children(status)
             .children(news)
             .children(self.panels(&snap, &p, window, cx))
             .children(self.help_page(&p, cx))

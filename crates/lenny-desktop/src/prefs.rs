@@ -16,6 +16,8 @@ pub struct Prefs {
     pub stay: bool,
     /// The cat in the window. The one in the calls belongs to the phone.
     pub cat: bool,
+    /// The controls beside the picture.
+    pub panel: bool,
     /// Start with the computer.
     pub autostart: bool,
     /// Look for updates once a day.
@@ -33,6 +35,7 @@ impl Default for Prefs {
             guided: false,
             stay: true,
             cat: true,
+            panel: true,
             autostart: false,
             updates: true,
             looked: 0,

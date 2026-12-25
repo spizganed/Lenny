@@ -17,14 +17,12 @@ macro_rules! icons {
 }
 
 icons! {
-    USB = "usb", WIFI = "wifi", PHONE = "smartphone", CLOSE = "x", SETTINGS = "settings-2",
-    SWITCH = "switch-camera", LIGHT = "flashlight", FOCUS = "focus", SUN = "sun", APERTURE = "aperture",
-    TIMER = "timer", COLOUR = "thermometer", SLIDERS = "sliders-horizontal", POWER = "power", UNDO = "rotate-ccw",
-    TURN = "rotate-cw-square", MIRROR = "flip-horizontal-2", FRAME = "crop", VIDEO = "video",
-    BATTERY = "battery-medium", CHARGING = "battery-charging",
-    BUG = "bug", DOWNLOAD = "download", SCALE = "scale", OUT = "external-link", REFRESH = "refresh-cw",
-    NEWS = "sparkles", COPY = "copy", CHECK = "check", GITHUB = "github", DONE = "circle-check", HEART = "heart",
-    PAUSE = "pause", PLAY = "play",
+    USB = "usb", WIFI = "wifi", PHONE = "smartphone", CLOSE = "x", SETTINGS = "settings-2", LIGHT = "flashlight",
+    SLIDERS = "sliders-horizontal", POWER = "power", TURN = "rotate-cw-square", MIRROR = "flip-horizontal-2",
+    FRAME = "crop", VIDEO = "video", BATTERY = "battery-medium", CHARGING = "battery-charging",
+    DOWNLOAD = "download", SCALE = "scale", REFRESH = "refresh-cw", GITHUB = "github", DONE = "circle-check",
+    HEART = "heart", PAUSE = "pause", PLAY = "play", DOWN = "chevron-down", UP = "chevron-up", KEYS = "keyboard",
+    PANEL = "panel-right", LOCK = "lock", INFO = "info",
 }
 
 pub struct Assets;

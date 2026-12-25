@@ -14,6 +14,7 @@ mod panels;
 mod parts;
 mod prefs;
 mod puppet;
+mod settings;
 mod stage;
 mod tools;
 

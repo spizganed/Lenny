@@ -1,6 +1,4 @@
-<!-- @license lucide-static v1.96.0 - ISC -->
 <svg
-  class="lucide lucide-thermometer"
   xmlns="http://www.w3.org/2000/svg"
   width="24"
   height="24"
@@ -11,5 +9,6 @@
   stroke-linecap="round"
   stroke-linejoin="round"
 >
-  <path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0" />
+  <rect width="18" height="18" x="3" y="3" rx="2" />
+  <path d="M15 3v18" />
 </svg>

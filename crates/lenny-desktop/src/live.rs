@@ -1,15 +1,16 @@
-//! The controls of a live phone: the dock of the phone app, for a window.
+//! The controls of a live phone: a panel beside the picture, and the bar with the numbers under it.
 
 use std::collections::BTreeMap;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Div, SharedString, Window, div, px, transparent_black};
-use lenny_engine::{Command, Crop, Live, Quality, Set, Snapshot, Value};
+use gpui_kit::{AnyElement, Context, Div, Entity, SharedString, Window, div, px, transparent_black};
+use lenny_engine::{CameraStatus, Command, Crop, Link, Live, Quality, Set, Snapshot, Value};
 
-use crate::app::{DOCK, Lenny};
+use crate::app::{Lenny, STATUS};
 use crate::assets;
-use crate::look::{Motion, Palette, cobalt, on_stage, white};
-use crate::parts::{Dial, Turned, col, icon, round_button, row, segments, tap, title, txt};
+use crate::look::{Palette, cobalt, on_stage, white};
+use crate::parts::{Slider, Turned, col, icon, round_button, row, small, tap, txt};
+use crate::settings::Section;
 use crate::tools::{Tool, times, tool};
 
 const QUALITY: [(Quality, &str, &str); 3] = [
@@ -22,30 +23,107 @@ fn one(id: &str, value: Value) -> Set {
     Set { controls: BTreeMap::from([(id.to_string(), value)]), ..Default::default() }
 }
 
+/// See [`Lenny::act`].
+#[derive(Clone, Copy)]
+pub enum Do {
+    Pause,
+    Mirror,
+    Rotate,
+    Hold,
+    Crop,
+    Light,
+    Flip,
+    Reset,
+    Lens(usize),
+    Zoom(f64),
+}
+
 fn panel(p: &Palette) -> Div {
     div().bg(p.panel).border_1().border_color(p.border).occlude()
 }
 
+/// Width of the controls beside the picture.
+pub const PANEL: f32 = 300.;
+/// In a window that is not as wide, they lie over it, and only when asked for.
+pub const ROOMY: f32 = 760.;
+
 impl Lenny {
-    pub fn dock(
+    /// A slider that stays the same one between two draws.
+    fn slider(
+        &mut self,
+        id: &str,
+        marks: Vec<f64>,
+        index: usize,
+        quiet: bool,
+        cx: &mut Context<Self>,
+        send: impl Fn(&mut Self, f64, &mut Context<Self>) + 'static,
+    ) -> Entity<Slider> {
+        // Another camera can have other marks.
+        let count = marks.len();
+        if self.sliders.get(id).is_none_or(|s| s.0 != marks) {
+            let slider = cx.new(|_| Slider::new(count, index));
+            let all = marks.clone();
+            let turned = cx.subscribe(&slider, move |this, _, Turned(i), cx| {
+                if let Some(value) = all.get(*i) {
+                    send(this, *value, cx);
+                }
+            });
+            self.sliders.insert(id.into(), (marks, slider, turned));
+        }
+        let slider = self.sliders[id].1.clone();
+        slider.update(cx, |s, cx| s.follow(index, quiet, cx));
+        slider
+    }
+
+    /// Everything about the picture, beside it.
+    pub fn side_panel(
         &mut self,
         live: &Live,
-        beside: bool,
         shown: f32,
+        p: &Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let p = on_stage();
         let state = self.state(live);
-        let Some(camera) = self.camera(live) else { return div().into_any_element() };
-        let torch = camera.controls.iter().find(|c| c.id == "torch").map(|_| {
-            let on = state.controls.get("torch").is_some_and(|v| v.value > 0.5);
-            round_button("light", assets::LIGHT, "Light", 48., on, p.panel, &p).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.set(one("torch", Value { auto: false, value: if on { 0. } else { 1. } }), cx)
-                },
-            ))
+        let Some(camera) = self.camera(live).cloned() else { return div().into_any_element() };
+        let head = |text: &'static str| txt(text, 12., 600, p.muted);
+
+        // ---- Camera ----
+        let cameras = &live.caps.cameras;
+        let which = (cameras.len() > 1).then(|| {
+            let ids: Vec<String> = cameras.iter().map(|c| c.id.clone()).collect();
+            let names = cameras.iter().map(|c| c.label.clone().into()).collect();
+            let on = cameras.iter().position(|c| c.id == camera.id).unwrap_or(0);
+            self.pick("camera", names, on, None, p, window, cx, move |this, i, cx| {
+                this.set(Set { camera: Some(ids[i].clone()), ..Default::default() }, cx)
+            })
         });
+        let stops = camera.stops.clone();
+        let lens = (stops.len() > 1).then(|| {
+            let names = stops.iter().map(|s| format!("{}×", times(*s)).into()).collect();
+            let on = stops.iter().rposition(|s| *s <= state.zoom + 0.01).unwrap_or(0);
+            self.pick("lens", names, on, None, p, window, cx, move |this, i, cx| {
+                this.set(Set { zoom: Some(stops[i]), ..Default::default() }, cx)
+            })
+        });
+        // Equal steps multiply: the zoom feels even.
+        let (min, max) = (camera.zoom.min.max(0.01), camera.zoom.max.max(camera.zoom.min + 0.01));
+        let zooms: Vec<f64> = (0..=80).map(|i| min * (max / min).powf(i as f64 / 80.)).collect();
+        let near = |a: &f64| (a / state.zoom).ln().abs();
+        let at = (0..zooms.len()).min_by(|a, b| near(&zooms[*a]).total_cmp(&near(&zooms[*b]))).unwrap_or(0);
+        let zoom = self.slider("zoom", zooms, at, false, cx, |this, zoom, cx| {
+            this.set(Set { zoom: Some(zoom), ..Default::default() }, cx)
+        });
+        let line = |name: SharedString, value: SharedString| {
+            row()
+                .h(px(24.))
+                .gap(px(8.))
+                .child(txt(name, 13., 500, p.text).flex_1())
+                .child(txt(value, 13., 600, p.muted))
+        };
+        let zoom = col().child(line("Zoom".into(), format!("{}×", times(state.zoom)).into())).child(zoom);
+
+        // ---- Picture ----
         // The presets are points on the scale of the colour temperature: one of the two is enough.
         let kelvin = camera.controls.iter().any(|c| c.id == "kelvin");
         let tools: Vec<Tool> = camera
@@ -55,273 +133,222 @@ impl Lenny {
             .filter_map(|c| tool(c, &state))
             .collect();
         let changed = tools.iter().any(|t| !t.auto && !t.toggle);
-
-        // The lenses are stops of one zoom.
-        let zoom = state.zoom;
-        let stops = camera.stops.clone();
-        let at = stops.iter().rposition(|s| *s <= zoom + 0.01).unwrap_or(0);
-        let thumb = self.springs.to("lens", at as f32, Motion::PART, window);
-        let labels = stops
-            .iter()
-            .enumerate()
-            .map(|(i, s)| SharedString::from(if i == at { format!("{}×", times(zoom)) } else { times(*s) }))
-            .collect::<Vec<_>>();
-        let lenses = panel(&p).rounded_full().p(px(4.)).child(
-            segments("lens", labels, Some(at), thumb, 40., &p, {
-                let this = cx.entity();
-                move |i, _, cx| this.update(cx, |t, cx| t.set(Set { zoom: Some(stops[i]), ..Default::default() }, cx))
+        let tools: Vec<Div> = tools
+            .into_iter()
+            .map(|t| {
+                let (id, rest, value) = (t.id.clone(), t.rest(), t.marks[t.index]);
+                if t.toggle {
+                    let on = value > 0.5;
+                    let to = Value { auto: false, value: if on { 0. } else { 1. } };
+                    let label = if on { "On" } else { "Off" };
+                    return row().h(px(34.)).child(txt(t.name, 13., 500, p.text).flex_1()).child(
+                        small(SharedString::from(format!("toggle-{id}")), label, p.text, p)
+                            .h(px(26.))
+                            .on_click(cx.listener(move |this, _, _, cx| this.set(one(&id, to), cx))),
+                    );
+                }
+                // The brightness has no Auto of its own, only a middle.
+                let auto = (!t.auto || rest.auto && t.id != "ev").then(|| {
+                    let next = if t.auto { Value { auto: false, value } } else { rest };
+                    let (back, front) = if t.auto { (cobalt(), white()) } else { (p.control, p.text) };
+                    let label = if t.id == "ev" { "Reset" } else { "Auto" };
+                    let id = id.clone();
+                    tap(row(), SharedString::from(format!("auto-{id}")), label, back, p)
+                        .h(px(20.))
+                        .px(px(9.))
+                        .rounded_full()
+                        .child(txt(label, 11., 600, front))
+                        .on_click(cx.listener(move |this, _, _, cx| this.set(one(&id, next), cx)))
+                });
+                // On Auto the button says it already.
+                let shown = if t.shown.as_ref() == "Auto" { SharedString::default() } else { t.shown.clone() };
+                let slider = self.slider(&t.id, t.marks, t.index, t.auto && t.id != "ev", cx, {
+                    let id = id.clone();
+                    move |this, value, cx| this.set(one(&id, Value { auto: false, value }), cx)
+                });
+                col().when(t.off, |el| el.opacity(0.35)).child(line(t.name, shown).children(auto)).child(slider)
             })
-            .w(px(56. * camera.stops.len() as f32)),
-        );
-        let next = {
-            let all = &live.caps.cameras;
-            let i = all.iter().position(|c| c.id == camera.id).unwrap_or(0);
-            all.get((i + 1) % all.len()).filter(|c| c.id != camera.id).map(|c| c.id.clone())
-        };
-        let flip = next.map(|id| {
-            round_button("flip", assets::SWITCH, "Switch camera", 48., false, p.panel, &p).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.open = None;
-                    this.set(Set { camera: Some(id.clone()), ..Default::default() }, cx);
-                },
-            ))
+            .collect();
+        let undo = changed.then(|| {
+            tap(row(), "undo", "Everything back to Auto", transparent_black(), p)
+                .h(px(22.))
+                .px(px(8.))
+                .rounded_full()
+                .child(txt("All to Auto", 12., 600, p.accent))
+                .on_click(cx.listener(|this, _, _, cx| this.set(Set { reset: true, ..Default::default() }, cx)))
         });
 
-        let back = self.springs.from("back", 0., if changed { 1. } else { 0. }, Motion::PART, window);
-        let undo = tap(row(), "undo", "Everything back to Auto", p.panel, &p)
-            .h(px(40. * back.clamp(0., 1.)))
-            .opacity(back.clamp(0., 1.))
-            .overflow_hidden()
-            .px(px(18.))
-            .gap(px(8.))
-            .rounded_full()
-            .border_1()
-            .border_color(p.border)
-            .child(icon(assets::UNDO, 15., p.text))
-            .child(txt("Back to Auto", 14., 500, p.text))
-            .on_click(cx.listener(|this, _, _, cx| this.set(Set { reset: true, ..Default::default() }, cx)));
+        // ---- View ----
+        let torch = camera.controls.iter().any(|c| c.id == "torch");
+        let lit = state.controls.get("torch").is_some_and(|v| v.value > 0.5);
+        let mut views: Vec<(&'static str, &'static str, &'static str, bool, Do)> = vec![
+            (assets::MIRROR, "Mirror", "Mirror (M)", state.mirror, Do::Mirror),
+            (assets::TURN, "Rotate", "Rotate by 90° (R)", false, Do::Rotate),
+            (assets::LOCK, "Hold", "Do not turn with the phone", state.lock_turn, Do::Hold),
+            (assets::FRAME, "Crop", "Pick the part that others see (C)", self.framing, Do::Crop),
+        ];
+        if torch {
+            views.push((assets::LIGHT, "Light", "Light of the phone (L)", lit, Do::Light));
+        }
+        let views = views.into_iter().map(|(path, label, tip, on, what)| {
+            col()
+                .flex_1()
+                .items_center()
+                .gap(px(4.))
+                .child(
+                    round_button(label, path, tip, 38., on, p.control, p)
+                        .on_click(cx.listener(move |this, _, _, cx| this.act(what, cx))),
+                )
+                .child(txt(label, 11., 500, p.muted))
+        });
+        let views = row().children(views.collect::<Vec<_>>());
 
-        let slide = 28. * (1. - shown);
-        let dock = col()
-            .absolute()
-            .when_else(
-                beside,
-                |el| el.right(px(16. - slide)).top_0().bottom_0().justify_center(),
-                |el| el.left_0().right_0().bottom(px(16. - slide)),
-            )
-            .items_center()
-            .opacity(shown.clamp(0., 1.))
+        // ---- Quality ----
+        let picked = QUALITY.iter().position(|q| Some(q.0) == state.quality);
+        let names = QUALITY.iter().map(|q| q.1.into()).collect();
+        let quality = self.pick("quality", names, picked.unwrap_or(1), None, p, window, cx, |this, i, cx| {
+            this.set(Set { quality: Some(QUALITY[i].0), ..Default::default() }, cx)
+        });
+        let about = picked.map_or("Set by hand on the phone", |i| QUALITY[i].2);
+
+        // Not the scrolling box itself: that one would squeeze its rows instead of scrolling.
+        let all = col()
+            .gap(px(8.))
+            .child(col().gap(px(6.)).child(head("Camera")).children(which).children(lens).child(zoom))
             .child(
                 col()
-                    .w(px(DOCK))
-                    .max_w_full()
-                    .px(px(if beside { 0. } else { 12. }))
-                    .items_center()
-                    .gap(px(12.))
-                    .when(back > 0.01, |el| el.child(undo))
-                    .child(
-                        row()
-                            .w_full()
-                            .justify_between()
-                            .child(div().size(px(48.)).children(torch))
-                            .child(lenses)
-                            .child(div().size(px(48.)).children(flip)),
-                    )
-                    .when(!tools.is_empty(), |el| el.child(self.tool_box(tools, &p, window, cx))),
-            );
-        dock.into_any_element()
-    }
-
-    fn tool_box(&mut self, tools: Vec<Tool>, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let open = tools.iter().find(|t| Some(&t.id) == self.open.as_ref());
-        let h = self.springs.to("tool", if open.is_some() { 104. } else { 0. }, Motion::PART, window);
-        if let Some(t) = open {
-            self.ready_dial(t, cx);
-        }
-        let dial = self.dial.as_ref().filter(|_| h > 0.5).map(|d| d.1.clone());
-        let head = open.map(|t| {
-            let (id, rest, auto) = (t.id.clone(), t.rest(), t.auto);
-            row()
-                .w_full()
-                .h(px(44.))
-                .pl(px(12.))
-                .pr(px(4.))
-                .child(txt(t.name.clone(), 14., 500, p.muted).flex_1())
-                .child(title(t.shown.clone(), 20., p.text))
-                .child(
-                    row().flex_1().justify_end().child(
-                        tap(row(), "auto", "Auto", if auto { cobalt() } else { p.control }, p)
-                            .h(px(36.))
-                            .px(px(16.))
-                            .rounded_full()
-                            .child(txt("Auto", 13., 600, white()))
-                            .on_click(cx.listener(move |this, _, _, cx| this.set(one(&id, rest), cx))),
-                    ),
-                )
-        });
-        let n = tools.len() as f32;
-        let buttons = tools.into_iter().map(|t| {
-            let on = Some(&t.id) == self.open.as_ref();
-            let tint = if !t.auto {
-                p.accent
-            } else if on {
-                p.text
-            } else {
-                p.muted
-            };
-            let label = if t.auto { t.name.clone() } else { t.shown.clone() };
-            let id = t.id.clone();
-            tap(
-                col(),
-                SharedString::from(format!("tool-{id}")),
-                t.name,
-                if on { p.control } else { transparent_black() },
-                p,
+                    .gap(px(4.))
+                    .child(row().h(px(22.)).justify_between().child(head("Picture")).children(undo))
+                    .children(tools),
             )
-            .aria_toggled(on.into())
-            .flex_1()
-            .flex_basis(px(0.))
-            .min_w(px(0.))
-            .when(n > 6., |el| el.min_w(px(64.)))
-            .h(px(60.))
-            .items_center()
-            .justify_center()
-            .gap(px(5.))
-            .rounded(px(18.))
-            .when(t.off, |el| el.opacity(0.35))
-            .child(icon(t.icon, 21., tint))
-            .child(txt(label, 11., 500, tint).whitespace_nowrap())
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.open = if on || t.off { None } else { Some(id.clone()) };
-                cx.notify();
-            }))
-        });
-        panel(p)
-            .w_full()
-            .rounded(px(26.))
-            .p(px(8.))
-            .child(
-                div()
-                    .h(px(h.max(0.)))
-                    .overflow_hidden()
-                    .opacity((h / 104.).clamp(0., 1.))
-                    .children(head)
-                    .children(dial),
-            )
-            .child(row().w_full().flex_wrap().children(buttons))
-    }
-
-    fn ready_dial(&mut self, t: &Tool, cx: &mut Context<Self>) {
-        // A phone can change its marks with the camera.
-        let key = format!("{}/{}", t.id, t.marks.len());
-        if self.dial.as_ref().is_none_or(|d| d.0 != key) {
-            let dial = cx.new(|_| Dial::new(t.marks.len(), t.major, t.index));
-            let (id, marks) = (t.id.clone(), t.marks.clone());
-            let turned = cx.subscribe(&dial, move |this, _, Turned(i), cx| {
-                if let Some(value) = marks.get(*i) {
-                    this.set(one(&id, Value { auto: false, value: *value }), cx);
-                }
-            });
-            self.dial = Some((key, dial, turned));
-        }
-        if let Some((_, dial, _)) = &self.dial {
-            dial.update(cx, |d, cx| d.follow(t.index, cx));
-        }
-    }
-
-    /// Who is live. A click shows the numbers.
-    pub fn pill(&mut self, live: &Live, narrow: bool, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let phone = live.phone.filter(|_| !narrow);
-        tap(row(), "status", "Details", p.panel, p)
-            .h(px(34.))
-            .px(px(14.))
-            .gap(px(9.))
-            .rounded_full()
-            .border_1()
+            .child(col().gap(px(8.)).child(head("View")).child(views))
+            .child(col().gap(px(8.)).child(head("Quality")).child(quality).child(txt(about, 12., 400, p.muted)));
+        div()
+            .id("side-panel")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right(px(-PANEL * (1. - shown)))
+            .w(px(PANEL))
+            .px(px(16.))
+            .py(px(8.))
+            .overflow_y_scroll()
+            .occlude()
+            .bg(p.panel)
+            .border_l_1()
             .border_color(p.border)
-            .child(div().size(px(8.)).rounded_full().bg(if live.delay_ms > 250 { p.warn } else { p.live }))
-            .child(txt(live.name.clone(), 13., 600, p.text).max_w(px(160.)).truncate())
-            .child(txt(format!("{} ms", live.delay_ms), 13., 600, p.muted))
-            .when_some(phone, |el, phone| {
-                let low = phone.battery <= 15 && !phone.charging;
-                let i = if phone.charging { assets::CHARGING } else { assets::BATTERY };
-                el.child(icon(i, 16., if low { p.warn } else { p.muted })).child(
-                    txt(format!("{} %", phone.battery), 13., 600, if low { p.warn } else { p.muted }).ml(px(-4.)),
-                )
-            })
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.details = !this.details;
-                cx.notify();
-            }))
+            .child(all)
             .into_any_element()
     }
 
-    pub fn details_card(&mut self, live: &Live, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let p = on_stage();
+    /// The numbers of the stream, always in sight.
+    pub fn status_bar(&mut self, live: &Live, snap: &Snapshot, w: f32, p: &Palette, cx: &mut Context<Self>) -> Div {
         let state = self.state(live);
-        let picked = QUALITY.iter().position(|q| Some(q.0) == state.quality);
-        let thumb = self.springs.to("quality", picked.unwrap_or(1) as f32, Motion::PART, window);
-        let t = self.springs.from("details", 0., 1., Motion::PART, window);
-        let this = cx.entity();
-        let line = |k: &'static str, v: String| {
-            row().child(txt(k, 13., 500, p.muted).w(px(80.))).child(txt(v, 13., 600, p.text))
+        let say = |text: String| txt(text, 12., 500, p.muted).whitespace_nowrap();
+        let slow = live.delay_ms > 250;
+        let codec = match state.codec {
+            lenny_engine::Codec::H264 => "H.264",
+            lenny_engine::Codec::Hevc => "HEVC",
         };
-        let m = state.mode;
+        let (camera, color) = match &snap.camera {
+            CameraStatus::InUse => ("An app uses the camera", p.live),
+            CameraStatus::Ready => ("Camera ready", p.muted),
+            CameraStatus::Off => ("Camera is starting", p.muted),
+            CameraStatus::Missing { .. } => ("Camera not set up", p.warn),
+        };
+        let battery = live.phone.map(|phone| {
+            let low = phone.battery <= 15 && !phone.charging;
+            let color = if low { p.warn } else { p.muted };
+            let path = if phone.charging { assets::CHARGING } else { assets::BATTERY };
+            row().gap(px(4.)).child(icon(path, 14., color)).child(txt(format!("{} %", phone.battery), 12., 500, color))
+        });
         row()
-            .absolute()
-            .top(px(8. - 10. * (1. - t)))
-            .left_0()
-            .right_0()
-            .justify_center()
-            .opacity(t.clamp(0., 1.))
+            .h(px(STATUS))
+            .flex_shrink_0()
+            .px(px(14.))
+            .gap(px(16.))
+            .overflow_hidden()
+            .bg(p.panel)
+            .border_t_1()
+            .border_color(p.border)
             .child(
-                panel(&p)
-                    .w(px(320.))
-                    .rounded(px(22.))
-                    .p(px(14.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(div().p(px(3.)).rounded_full().bg(p.control).child(segments(
-                        "quality",
-                        QUALITY.iter().map(|q| q.1.into()).collect(),
-                        picked,
-                        thumb,
-                        38.,
-                        &p,
-                        move |i, _, cx| {
-                            this.update(cx, |t, cx| {
-                                t.set(Set { quality: Some(QUALITY[i].0), ..Default::default() }, cx)
-                            })
-                        },
-                    )))
-                    .child(
-                        txt(picked.map_or("Set by hand on the phone", |i| QUALITY[i].2), 13., 400, p.muted).mb(px(4.)),
-                    )
-                    .child(line("Picture", format!("{} × {}, {:.0} fps", m.w, m.h, live.fps)))
-                    .child(line(
-                        "Data",
-                        format!("{:.1} Mbit/s, {}", live.kbps as f32 / 1000., if live.usb { "USB" } else { "Wi-Fi" }),
-                    ))
-                    .child(line(
-                        "Decoder",
-                        format!(
-                            "{}, {}",
-                            live.decoder,
-                            match state.codec {
-                                lenny_engine::Codec::H264 => "H.264",
-                                lenny_engine::Codec::Hevc => "HEVC",
-                            }
-                        ),
-                    )),
+                row()
+                    .gap(px(7.))
+                    .child(div().size(px(7.)).rounded_full().bg(if slow { p.warn } else { p.live }))
+                    .child(txt(live.name.clone(), 12., 600, p.text).whitespace_nowrap()),
             )
+            .children(battery)
+            .child(say(if live.usb { "USB" } else { "Wi-Fi" }.into()))
+            .map(|el| {
+                if state.paused {
+                    return el.child(say("Paused".into()));
+                }
+                el.child(txt(format!("{} ms", live.delay_ms), 12., 500, if slow { p.warn } else { p.muted }))
+                    .child(say(format!("{} × {}, {:.0} fps", state.mode.w, state.mode.h, live.fps)))
+                    .when(w > 560., |el| el.child(say(format!("{:.1} Mbit/s", live.kbps as f32 / 1000.))))
+                    .when(w > 860., |el| el.child(say(format!("{codec}, {}", live.decoder))))
+            })
+            .child(div().flex_1())
+            .when(w > 700., |el| {
+                el.child(
+                    tap(row(), "camera-state", "Camera settings", transparent_black(), p)
+                        .h(px(22.))
+                        .px(px(8.))
+                        .rounded(px(6.))
+                        .child(txt(camera, 12., 500, color).whitespace_nowrap())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            (this.settings, this.section) = (true, Section::Camera);
+                            cx.notify();
+                        })),
+                )
+            })
+    }
+
+    /// What a button and its key do to a live phone.
+    pub fn act(&mut self, what: Do, cx: &mut Context<Self>) {
+        let snap = self.snap.clone();
+        let Link::Live(live) = &snap.link else { return };
+        let state = self.state(live);
+        let mut set = Set::default();
+        match what {
+            Do::Pause => set.paused = Some(!state.paused),
+            Do::Mirror => set.mirror = Some(!state.mirror),
+            Do::Rotate => set.rotate = Some((state.rotate + 90) % 360),
+            Do::Hold => set.lock_turn = Some(!state.lock_turn),
+            Do::Reset => set.reset = true,
+            Do::Light => match state.controls.get("torch") {
+                Some(v) => set = one("torch", Value { auto: false, value: if v.value > 0.5 { 0. } else { 1. } }),
+                None => return,
+            },
+            Do::Crop => {
+                self.framing = !self.framing;
+                return cx.notify();
+            }
+            Do::Flip => {
+                let all = &live.caps.cameras;
+                let now = all.iter().position(|c| c.id == state.camera).unwrap_or(0);
+                match all.get((now + 1) % all.len().max(1)) {
+                    Some(next) if next.id != state.camera => set.camera = Some(next.id.clone()),
+                    _ => return,
+                }
+            }
+            Do::Lens(i) => match self.camera(live).and_then(|c| c.stops.get(i)) {
+                Some(stop) => set.zoom = Some(*stop),
+                None => return,
+            },
+            Do::Zoom(by) => match self.camera(live) {
+                Some(c) if c.zoom.max >= c.zoom.min => set.zoom = Some((state.zoom * by).clamp(c.zoom.min, c.zoom.max)),
+                _ => return,
+            },
+        }
+        self.set(set, cx);
     }
 
     /// While a part of the picture is picked.
-    pub fn frame_bar(&mut self, snap: &Snapshot, cx: &mut Context<Self>) -> Div {
+    pub fn frame_bar(&mut self, snap: &Snapshot, right: f32, cx: &mut Context<Self>) -> Div {
         let p = on_stage();
         let cut = snap.crop != Crop::default();
-        row().absolute().left_0().right_0().bottom(px(16.)).justify_center().child(
+        row().absolute().left_0().right(px(right)).bottom(px(16.)).justify_center().child(
             panel(&p)
                 .rounded_full()
                 .p(px(6.))

@@ -97,14 +97,19 @@ impl Demo {
         let snap = Snapshot {
             link: match kind {
                 "ask" => Link::Asking { name: "Phone (3a)".into() },
-                "wait" => Link::Waiting,
+                "wait" | "many" => Link::Waiting,
                 _ => Link::Live(Box::new(live(kind == "portrait"))),
             },
             pair_uri: "lenny://c?v=2&p=47474&f=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU&h=192.0.2.20&t=q80AAAAAAAAAAAAAAAAAAA&n=demo".into(),
             addresses: vec!["192.0.2.20".parse().unwrap()],
             port: 47474,
             usb: Usb::Ready { name: "Phone (3a)".into() },
-            known: vec![Known { id: "a".into(), name: "Phone (3a)".into() }],
+            known: (0..if kind == "many" { 14 } else { 1 })
+                .map(|i| Known {
+                    id: i.to_string(),
+                    name: if i == 0 { "Phone (3a)".into() } else { format!("Phone {i}") },
+                })
+                .collect(),
             camera: CameraStatus::Ready,
             ..Default::default()
         };

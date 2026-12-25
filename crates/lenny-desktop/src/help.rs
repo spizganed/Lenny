@@ -3,7 +3,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, ClipboardItem, Context, Div, Stateful, div, px, transparent_black};
+use gpui_kit::{AnyElement, ClipboardItem, Context, Div, div, px, transparent_black};
 use lenny_support::about::{GITHUB, ISSUES, KOFI, LICENCES, RELEASES, VERSION};
 use lenny_support::update::{self, InstallKind, Release};
 use lenny_support::{crash, issue_url, report};
@@ -12,7 +12,8 @@ use crate::app::Lenny;
 use crate::assets;
 use crate::background;
 use crate::look::{Palette, TEXT, cobalt, white};
-use crate::parts::{button, card, col, icon, round_button, row, spinner, tap, title, txt};
+use crate::parts::{button, col, icon, round_button, row, small, spinner, tap, title, txt};
+use crate::settings::line;
 
 /// Also looks again while the window stays open for days.
 const LOOK: Duration = Duration::from_secs(60 * 60);
@@ -224,101 +225,129 @@ impl Lenny {
         Some(place.child(card).into_any_element())
     }
 
-    /// Cards for the settings: updates, help, about.
-    pub fn help_part(&mut self, daily: AnyElement, p: &Palette, cx: &mut Context<Self>) -> [Div; 3] {
-        let muted = p.muted;
-        let line = move |id: &'static str, path: &'static str, label: &'static str| {
-            tap(row(), id, label, transparent_black(), p)
-                .h(px(44.))
-                .mx(px(-10.))
-                .px(px(10.))
-                .gap(px(12.))
-                .rounded(px(12.))
-                .child(icon(path, 18., muted))
-                .child(txt(label, 15., 500, p.text).flex_1())
+    /// The page in the settings.
+    pub fn update_lines(&mut self, daily: AnyElement, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let (about, color) = match &self.help.update {
+            Update::Unknown => (String::new(), p.muted),
+            Update::Looking => ("Checking".into(), p.muted),
+            Update::Newest => ("This is the latest version".into(), p.live),
+            Update::Found(r) => (format!("Lenny {} is here", r.version), p.accent),
+            Update::Loading(r) => (format!("Downloading {}", r.version), p.muted),
+            Update::Ready if cfg!(windows) => ("Installing".into(), p.accent),
+            Update::Ready => ("Restart Lenny to use the new version".into(), p.accent),
+            Update::Failed(e) => (e.clone(), p.danger),
         };
-        let link = |id, path, label, url: &'static str| {
-            line(id, path, label).child(icon(assets::OUT, 14., muted)).on_click(move |_, _, cx| cx.open_url(url))
+        let busy = matches!(self.help.update, Update::Looking | Update::Loading(_));
+        let found = match &self.help.update {
+            Update::Found(r) => Some(r.clone()),
+            _ => None,
         };
-        let page = |el: Stateful<Div>, page: Page, cx: &mut Context<Self>| {
-            el.on_click(cx.listener(move |this, _, _, cx| {
-                this.help.page = Some(page);
+        let mut now = line(format!("Lenny {VERSION}"), "", p).child(txt(about, 13., 500, color));
+        now = if busy {
+            now.child(spinner(18., p.accent))
+        } else if let Some(release) = found {
+            now.child(small("notes", "What's new", p.text, p).on_click(cx.listener(|this, _, _, cx| {
+                this.help.page = Some(Page::News);
+                cx.notify();
+            })))
+            .child(
+                small("get-update", "Update", p.accent, p)
+                    .on_click(cx.listener(move |this, _, _, cx| this.install(release.clone(), cx))),
+            )
+        } else {
+            now.child(small("look", "Check now", p.text, p).on_click(cx.listener(|this, _, _, cx| {
+                // Asked for: a version that was put off shows again.
+                this.prefs.later.clear();
+                this.look_for_update(cx);
+            })))
+        };
+        col().child(now).child(line("Check every day", "Lenny asks before it installs anything", p).child(daily))
+    }
+
+    pub fn help_lines(&mut self, p: &Palette, cx: &mut Context<Self>) -> Div {
+        let guide = |id: &'static str, label: &'static str, page: usize, cx: &mut Context<Self>| {
+            small(id, label, p.text, p).on_click(cx.listener(move |this, _, _, cx| {
+                (this.settings, this.guide) = (false, Some(page));
                 cx.notify();
             }))
         };
-        let state = match &self.help.update {
-            Update::Looking | Update::Loading(_) => spinner(16., p.accent),
-            Update::Unknown => div().into_any_element(),
-            Update::Newest => txt("Up to date", 13., 500, p.live).into_any_element(),
-            Update::Found(r) => txt(format!("{} is here", r.version), 13., 600, p.accent).into_any_element(),
-            Update::Ready if cfg!(windows) => txt("Installing", 13., 600, p.accent).into_any_element(),
-            Update::Ready => txt("Restart Lenny", 13., 600, p.accent).into_any_element(),
-            Update::Failed(_) => txt("Could not check", 13., 500, p.danger).into_any_element(),
+        let copied = if self.help.copied { "Copied" } else { "Copy" };
+        let link = |id: &'static str, path: &'static str, label: &'static str, url: &'static str| {
+            tap(row(), id, label, transparent_black(), p)
+                .h(px(36.))
+                .px(px(10.))
+                .gap(px(10.))
+                .rounded(px(10.))
+                .child(icon(path, 16., p.muted))
+                .child(txt(label, 14., 500, p.text))
+                .on_click(move |_, _, cx| cx.open_url(url))
         };
-        let error = match &self.help.update {
-            Update::Failed(e) => Some(txt(e.clone(), 13., 400, p.muted).mb(px(6.))),
-            _ => None,
-        };
-        let found = matches!(self.help.update, Update::Found(_));
-        let copy = if self.help.copied { "Report copied" } else { "Copy the report" };
-        let updates = card("Updates", p)
-            .child(line("look", assets::REFRESH, "Check for updates").child(state).on_click(cx.listener(
-                |this, _, _, cx| {
-                    // Asked for: a version that was put off shows again.
-                    this.prefs.later.clear();
-                    this.look_for_update(cx);
-                },
+        col()
+            .child(line("Set up Lenny", "The guide from the first start", p).child(guide("again", "Show guide", 0, cx)))
+            .child(line("Phone app", "A code to get it on another phone", p).child(guide(
+                "get-app",
+                "Show code",
+                1,
+                cx,
             )))
-            .children(error)
-            .when(found, |el| el.child(page(line("notes", assets::NEWS, "What's new"), Page::News, cx)))
-            .child(daily);
-        let help = card("Help", p)
-            .child(line("again", assets::NEWS, "How to set up Lenny").on_click(cx.listener(|this, _, _, cx| {
-                (this.settings, this.guide) = (false, Some(0));
-                cx.notify();
-            })))
-            .child(line("get-app", assets::PHONE, "Get the phone app").on_click(cx.listener(|this, _, _, cx| {
-                (this.settings, this.guide) = (false, Some(1));
-                cx.notify();
-            })))
             .child(
-                line("problem", assets::BUG, "Report a problem")
-                    .child(icon(assets::OUT, 14., muted))
-                    .on_click(cx.listener(|this, _, _, cx| this.copy_report(true, cx))),
+                line("Something is wrong?", "The report has no addresses, names or keys", p)
+                    .child(
+                        small("copy-report", copied, p.text, p)
+                            .on_click(cx.listener(|this, _, _, cx| this.copy_report(false, cx))),
+                    )
+                    .child(
+                        small("problem", "Report it", p.text, p)
+                            .on_click(cx.listener(|this, _, _, cx| this.copy_report(true, cx))),
+                    ),
             )
             .child(
-                line("copy-report", if self.help.copied { assets::CHECK } else { assets::COPY }, copy)
-                    .on_click(cx.listener(|this, _, _, cx| this.copy_report(false, cx))),
+                row()
+                    .flex_wrap()
+                    .gap(px(4.))
+                    .mt(px(16.))
+                    .ml(px(-10.))
+                    .child(link("kofi", assets::HEART, "Support Lenny on Ko-fi", KOFI))
+                    .child(link("github", assets::GITHUB, "Source code", GITHUB))
+                    .child(link("releases", assets::DOWNLOAD, "All versions", RELEASES))
+                    .child(link("issues", assets::DONE, "Known problems and ideas", ISSUES))
+                    .child(
+                        tap(row(), "licences", "Licences", transparent_black(), p)
+                            .h(px(36.))
+                            .px(px(10.))
+                            .gap(px(10.))
+                            .rounded(px(10.))
+                            .child(icon(assets::SCALE, 16., p.muted))
+                            .child(txt("Licences", 14., 500, p.text))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.help.page = Some(Page::Licences);
+                                cx.notify();
+                            })),
+                    ),
             )
-            .child(txt("Both copy a report for you to paste. It has no addresses, names or keys.", 13., 400, p.muted));
-        let about = card("About", p)
-            .child(link("kofi", assets::HEART, "Support Lenny on Ko-fi", KOFI))
-            .child(link("github", assets::GITHUB, "Source code", GITHUB))
-            .child(link("releases", assets::DOWNLOAD, "All versions", RELEASES))
-            .child(link("issues", assets::DONE, "Known problems and ideas", ISSUES))
-            .child(page(line("licences", assets::SCALE, "Licences"), Page::Licences, cx))
-            .child(txt(format!("Lenny {VERSION}, {}", InstallKind::here()), 12., 400, p.muted).mt(px(6.)));
-        [updates, help, about]
+            .child(txt(format!("Lenny {VERSION}, {}", InstallKind::here()), 12., 400, p.muted).mt(px(14.)))
+    }
+
+    /// Goes one page back. False: no page is open.
+    pub fn leave_help_page(&mut self) -> bool {
+        let page = self.help.page.take();
+        if matches!(page, Some(Page::Licence(_))) {
+            self.help.page = Some(Page::Licences);
+        }
+        page.is_some()
     }
 
     /// OBS cannot load a file from inside an AppImage: Lenny copies its plugin out.
-    pub fn obs_line(&mut self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn obs_line(&mut self, p: &Palette, cx: &mut Context<Self>) -> Option<Div> {
         let there = crate::obs::state()?;
-        let label = match (&self.help.obs, there) {
-            (Some(Err(_)), _) => "Lenny could not be added to OBS",
+        let about = match (&self.help.obs, there) {
+            (Some(Err(_)), _) => "It did not work. The log says why",
             (Some(Ok(())), _) => "Added. Restart OBS",
-            (None, true) => "Lenny is in OBS",
-            (None, false) => "Add Lenny to OBS",
+            (None, true) => "OBS has a source with the name Lenny",
+            (None, false) => "A source with the picture in its own size",
         };
-        let el = tap(row(), "obs", label, transparent_black(), p)
-            .h(px(44.))
-            .mx(px(-10.))
-            .px(px(10.))
-            .gap(px(12.))
-            .rounded(px(12.))
-            .child(icon(if there { assets::CHECK } else { assets::VIDEO }, 18., p.muted))
-            .child(txt(label, 15., 500, p.text).flex_1())
-            .on_click(cx.listener(|this, _, _, cx| {
+        let add =
+            small("obs", if there { "Add again" } else { "Add" }, p.text, p).on_click(cx.listener(|this, _, _, cx| {
                 let done = crate::obs::install();
                 if let Err(e) = &done {
                     log::error!("OBS plugin: {e}");
@@ -326,7 +355,7 @@ impl Lenny {
                 this.help.obs = Some(done);
                 cx.notify();
             }));
-        Some(el.into_any_element())
+        Some(line("Lenny in OBS", about, p).child(add))
     }
 
     /// Release notes and licences, over all.

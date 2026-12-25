@@ -1,21 +1,17 @@
-//! The controls a phone reports, as marks on a dial.
+//! The controls a phone reports, as marks on a slider.
 
 use gpui_kit::SharedString;
 use lenny_engine::{Control, Kind, State, Value};
 
-use crate::assets;
-
 pub struct Tool {
     pub id: String,
     pub name: SharedString,
-    pub icon: &'static str,
     /// One mark per value.
     pub marks: Vec<f64>,
-    pub major: usize,
     pub index: usize,
     /// The phone sets it, or it stands on its resting value.
     pub auto: bool,
-    /// Under the icon and over the dial.
+    /// Beside the name.
     pub shown: SharedString,
     pub off: bool,
     has_auto: bool,
@@ -42,39 +38,38 @@ fn say(id: &str, v: f64) -> String {
     }
 }
 
-fn marks(id: &str, min: f64, max: f64, step: f64, log: bool) -> (Vec<f64>, usize) {
+fn marks(id: &str, min: f64, max: f64, step: f64, log: bool) -> Vec<f64> {
     if !(max > min && min.is_finite() && max.is_finite()) {
-        return (vec![min], 1);
+        return vec![min];
     }
     if id == "shutter" {
         let all = SHUTTERS.iter().map(|s| 1e6 / s).filter(|v| *v >= min && *v <= max * 1.001);
-        return (all.collect(), 3);
+        return all.collect();
     }
     if log && min > 0. {
         // Thirds of a stop from 100, as on a camera.
         let first = (3. * (min / 100.).log2()).ceil() as i32;
         let last = (3. * (max / 100.).log2()).floor() as i32;
-        return ((first..=last.min(first + 60)).map(|i| (100. * 2f64.powf(i as f64 / 3.)).round()).collect(), 3);
+        return (first..=last.min(first + 60)).map(|i| (100. * 2f64.powf(i as f64 / 3.)).round()).collect();
     }
     // No more marks than a hand can use.
     let step = if step > 0. { step.max((max - min) / 60.) } else { (max - min) / 40. };
     let n = ((max - min) / step).round() as usize;
-    let major = if id == "ev" { (1. / step).round().max(1.) as usize } else { 5 };
-    ((0..=n).map(|i| min + i as f64 * step).collect(), major)
+    (0..=n).map(|i| min + i as f64 * step).collect()
 }
 
 pub fn tool(c: &Control, state: &State) -> Option<Tool> {
     let now = state.controls.get(&c.id).copied().unwrap_or(Value { auto: c.auto, value: 0. });
-    let (marks, major, names) = match &c.kind {
+    let (marks, names) = match &c.kind {
         Kind::Range { min, max, step, log } => {
-            let (m, major) = marks(&c.id, *min, *max, *step, *log);
+            let m = marks(&c.id, *min, *max, *step, *log);
             let names = m.iter().map(|v| say(&c.id, *v).into()).collect();
-            (m, major, names)
+            (m, names)
         }
         Kind::Choice { options } => {
-            ((0..options.len()).map(|i| i as f64).collect(), 1, options.iter().map(|o| o.clone().into()).collect())
+            ((0..options.len()).map(|i| i as f64).collect(), options.iter().map(|o| o.clone().into()).collect())
         }
-        Kind::Toggle => (vec![0., 1.], 1, vec!["Off".into(), "On".into()]),
+        Kind::Toggle => (vec![0., 1.], vec!["Off".into(), "On".into()]),
     };
     let names: Vec<SharedString> = names;
     let index =
@@ -95,16 +90,7 @@ pub fn tool(c: &Control, state: &State) -> Option<Tool> {
     Some(Tool {
         id: c.id.clone(),
         name: if c.id == "kelvin" { "Colour".into() } else { c.label.clone().into() },
-        icon: match c.id.as_str() {
-            "ev" => assets::SUN,
-            "iso" => assets::APERTURE,
-            "shutter" => assets::TIMER,
-            "focus" => assets::FOCUS,
-            "white" | "kelvin" => assets::COLOUR,
-            _ => assets::SLIDERS,
-        },
         marks,
-        major,
         index,
         auto,
         shown,
@@ -137,13 +123,13 @@ mod tests {
             ("focus", 0., 10., 0.25, false),
             ("new", 0., 1e9, 1e-9, false),
         ] {
-            let (m, _) = marks(id, min, max, step, log);
+            let m = marks(id, min, max, step, log);
             assert!(m.len() > 3 && m.len() <= 61, "{id}: {}", m.len());
             assert!(m.iter().all(|v| *v >= min - 1e-6 && *v <= max * 1.001 + 1e-6), "{id}: {m:?}");
             assert!(m.windows(2).all(|w| w[0] != w[1]), "{id}");
         }
-        assert_eq!(marks("x", 3., 3., 1., false).0, [3.]);
-        assert_eq!(marks("x", 0., f64::NAN, 1., false).0, [0.]);
+        assert_eq!(marks("x", 3., 3., 1., false), [3.]);
+        assert_eq!(marks("x", 0., f64::NAN, 1., false), [0.]);
     }
 
     #[test]
