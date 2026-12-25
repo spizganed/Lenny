@@ -57,7 +57,7 @@ import kotlin.math.roundToInt
 fun Stage(app: App, allowed: Boolean, live: Boolean, modifier: Modifier = Modifier) {
     val scene = app.scene
     val camera = app.camera
-    val shown by animateFloatAsState(if (camera.showing || scene) 1f else 0f, Motion.scene(), label = "picture")
+    val shown by animateFloatAsState(if ((camera.showing || scene) && !app.paused) 1f else 0f, Motion.scene(), label = "picture")
 
     BoxWithConstraints(modifier.background(Color.Black).clipToBounds(), Alignment.Center) {
         LocalConfiguration.current // a new rotation draws again

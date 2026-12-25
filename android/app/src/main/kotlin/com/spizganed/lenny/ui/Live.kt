@@ -182,16 +182,29 @@ fun BoxScope.LiveControls(app: App, live: Boolean, sideways: Boolean, safe: Padd
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Top) {
                 Box(Modifier.weight(1f).padding(end = 8.dp)) { Status(app, name) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RoundButton(
+                        if (app.paused) R.drawable.ic_play else R.drawable.ic_pause, if (app.paused) "Show my camera again" else "Pause, camera off",
+                        on = app.paused, fill = LocalPalette.current.panel,
+                    ) { app.paused = !app.paused }
                     RoundButton(R.drawable.ic_moon, "Go dark, stay live", fill = LocalPalette.current.panel, onClick = dark)
                     End { app.disconnect() }
                 }
             }
-            if (app.stats) Stats(app)
+            if (app.stats && !app.paused) Stats(app)
+        }
+    }
+
+    AnimatedVisibility(live && app.paused, Modifier.align(Alignment.Center), enter = fadeIn(tween(200)), exit = fadeOut(tween(160))) {
+        Column(Modifier.padding(24.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
+            if (app.cat) Cat(finger, joy = false, pixel = 3.dp, awake = !app.dark, mood = Mood.Sleep)
+            Txt("Your camera is off", Type.title)
+            Txt(if (app.cat) "The call sees a sleeping cat" else "The call sees \u201cBe right back\u201d", Type.body, color = LocalPalette.current.muted)
+            Box(Modifier.padding(top = 12.dp).widthIn(max = 220.dp)) { PrimaryButton("Go on", R.drawable.ic_play) { app.paused = false } }
         }
     }
 
     AnimatedVisibility(
-        live, Modifier.align(if (sideways) Alignment.BottomEnd else Alignment.BottomCenter),
+        live && !app.paused, Modifier.align(if (sideways) Alignment.BottomEnd else Alignment.BottomCenter),
         enter = slideInVertically(spring(0.82f, 300f)) { it } + fadeIn(tween(200, 120)),
         exit = slideOutVertically(spring(1f, 700f)) { it } + fadeOut(tween(120)),
     ) {
@@ -262,7 +275,7 @@ private fun Status(app: App, name: String) {
                 app.camera.health == Health.CameraFailed -> "The camera does not start"
                 else -> null
             }
-            Txt(trouble ?: "${app.latency} ms", Type.number, color = if (trouble != null) p.warn else p.muted, lines = 1)
+            Txt(trouble ?: if (app.paused) "Paused" else "${app.latency} ms", Type.number, color = if (trouble != null) p.warn else p.muted, lines = 1)
         }
         if (more) {
             Column(Modifier.padding(bottom = 14.dp), Arrangement.spacedBy(6.dp)) {

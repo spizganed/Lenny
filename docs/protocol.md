@@ -45,6 +45,8 @@ move from Wi-Fi to a cable. `busy` means another phone.
 
 - The phone owns the camera state. `set` asks for a change, `state` is what the camera does. Both screens draw `state`.
 - `state.ack` is the last `set` in it, so a slider does not jump back while newer changes are on the way.
+- `state.paused`: the user hides. The phone sends no video and its camera is off; other apps get a card, with the cat when
+  `state.cat` is on. Both sides can start and end it.
 - Unknown messages, fields and codecs are skipped. `proto` must be equal on both sides, or `bye` with `version`.
 - The computer sends `ping` each second. 3 seconds without any byte: the link is dead.
 - `seq` counts encoded frames. After a gap the computer waits for a keyframe, and asks for one after 300 ms.

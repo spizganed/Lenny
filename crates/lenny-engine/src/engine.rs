@@ -149,6 +149,7 @@ impl Shared {
                 i.lost_at = None;
                 if matches!(i.snap.link, Link::Lost { .. }) {
                     i.snap.link = Link::Waiting;
+                    self.stage.change(|s| s.rest = None);
                 }
             }
         });

@@ -240,6 +240,11 @@ pub struct State {
     pub rotate: u32,
     /// The picture does not turn with the phone.
     pub lock_turn: bool,
+    /// The camera is off on purpose. The PC shows a card, with the cat when `cat` is on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cat: bool,
 }
 
 /// In the upright picture, 0 to 1 from the top left.
@@ -277,6 +282,8 @@ pub struct Set {
     pub rotate: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lock_turn: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paused: Option<bool>,
 }
 
 /// Anything but live: the PC shows the reason in place of the picture.

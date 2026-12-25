@@ -260,13 +260,19 @@ fn native(upright: (u32, u32), crop: Crop, max: u32) -> ((u32, u32), Crop) {
 pub struct Native(Painter);
 
 impl Native {
-    pub fn draw(&mut self, shot: &Shot, crop: Crop, writer: &mut lenny_frames::Writer) -> Result<(), ff::Error> {
+    pub fn draw(
+        &mut self,
+        shot: &Shot,
+        crop: Crop,
+        writer: &mut lenny_frames::Writer,
+    ) -> Result<(u32, u32), ff::Error> {
         let Shot { frame, rotation, mirror, at } = shot;
         usable(frame)?;
         let (size, crop) = native(shot.upright(), crop, lenny_frames::MAX_PIXELS);
         let (part, place) = layout((frame.width(), frame.height()), *rotation, *mirror, crop, size, Fit::Fill);
         let time = lenny_frames::now().saturating_sub(at.elapsed().as_nanos() as u64);
-        writer.write(size, time, |y, uv| self.0.draw(shot, part, place, (y, uv), size.0 as usize))
+        writer.write(size, time, |y, uv| self.0.draw(shot, part, place, (y, uv), size.0 as usize))?;
+        Ok(size)
     }
 }
 
@@ -306,8 +312,18 @@ impl Canvas {
         self.painter.draw(shot, part, place, (&mut self.y, &mut self.uv), self.w as usize)
     }
 
-    /// The Lenny mark on a dark ground with a short text.
-    pub fn draw_card(&mut self, text: Text) {
+    /// The same picture for OBS.
+    pub fn write(&self, writer: &mut lenny_frames::Writer) -> Result<(), ff::Error> {
+        writer.write((self.w, self.h), lenny_frames::now(), |y, uv| {
+            y.copy_from_slice(&self.y);
+            uv.copy_from_slice(&self.uv);
+            Ok(())
+        })
+    }
+
+    /// The Lenny mark on a dark ground with a short text. With a step the sleeping cat, in place of the mark.
+    pub fn draw_card(&mut self, text: Text, cat: Option<usize>) {
+        let ground = if cat.is_some() { PANEL } else { GROUND };
         self.place = None;
         let (w, h) = (self.w as f32, self.h as f32);
         let unit = w.min(h);
@@ -321,12 +337,12 @@ impl Canvas {
             // Half a pixel of blur on each side makes smooth edges.
             let cover = |distance: f32| (0.5 - distance * scale).clamp(0., 1.);
             let (white, blue) = mark(x, y);
-            let c = mix(GROUND, WHITE, cover(white));
-            let c = mix(c, BLUE, cover(blue));
+            let c = mix(ground, WHITE, cover(white));
+            let c = if cat.is_some() { ground } else { mix(c, BLUE, cover(blue)) };
             let light = text.at((px - w / 2.) / text_scale, (py - text_top) / text_scale);
             mix(c, MUTED, light)
         };
-        let [y, cb, cr] = to_yuv(GROUND);
+        let [y, cb, cr] = to_yuv(ground);
         self.y.fill(y);
         self.uv.as_chunks_mut::<2>().0.fill([cb, cr]);
         let stride = self.w as usize;
@@ -349,14 +365,83 @@ impl Canvas {
                 }
             }
         }
+        if let Some(step) = cat {
+            self.draw_cat(step, (unit / 108.) as usize & !1, (middle.1 + unit * 0.1) as usize & !1);
+        }
+    }
+
+    /// The cat of the phone app (`Cat.kt`), asleep on the line `floor`. One of its pixels is `cell` wide, which is even.
+    fn draw_cat(&mut self, step: usize, cell: usize, floor: usize) {
+        const ART: &str = include_str!("../assets/cat-sleep.txt");
+        const COLUMNS: usize = 43;
+        const ROWS: usize = 28;
+        const ZED: [&str; 4] = ["LLLL", "..L.", ".L..", "LLLL"];
+        let cell = cell.max(2);
+        let (Some(top), left) =
+            (floor.checked_sub(ROWS * cell), (self.w as usize / 2).saturating_sub(COLUMNS * cell / 2) & !1)
+        else {
+            return;
+        };
+        let mut dot = |x: usize, y: isize, c: char| {
+            let y = top as isize + y * cell as isize;
+            if let (Some(rgb), Ok(y)) = (fur(c), usize::try_from(y)) {
+                self.fill(left + x * cell, y, cell, to_yuv(rgb));
+            }
+        };
+        // The upper half sinks and rises, in 4 seconds.
+        let low = isize::from(step % 16 < 8);
+        for (y, row) in ART.lines().enumerate().skip(13) {
+            row.chars().enumerate().for_each(|(x, c)| dot(x, y as isize, c));
+        }
+        for (y, row) in ART.lines().enumerate().take(13) {
+            row.chars().enumerate().for_each(|(x, c)| dot(x, y as isize + low, c));
+        }
+        for start in [0, 8] {
+            let s = ((step + start) % 16) as f32 / 16.;
+            if s < 0.85 {
+                let (x, y) = (22. + (3. * (6. * s).sin()).round() + (6. * s).round(), -1 - (12. * s).round() as isize);
+                for (dy, row) in ZED.iter().enumerate() {
+                    row.chars().enumerate().for_each(|(dx, c)| dot(x as usize + dx, y + dy as isize, c));
+                }
+            }
+        }
+    }
+
+    /// A square. Even place and size, because of the colour.
+    fn fill(&mut self, x: usize, y: usize, size: usize, [light, cb, cr]: [u8; 3]) {
+        let stride = self.w as usize;
+        if x + size > stride || y + size > self.h as usize {
+            return;
+        }
+        for row in y..y + size {
+            self.y[row * stride + x..][..size].fill(light);
+        }
+        for row in y / 2..(y + size) / 2 {
+            self.uv[row * stride + x..][..size].as_chunks_mut::<2>().0.fill([cb, cr]);
+        }
     }
 }
 
 // `page`, `text`, `muted` and `accent` of Design.kt.
 const GROUND: [f32; 3] = [11., 12., 15.];
+/// `panel` of the dark theme: the black cat needs a lighter ground.
+const PANEL: [f32; 3] = [43., 45., 49.];
 const WHITE: [f32; 3] = [243., 245., 248.];
 const MUTED: [f32; 3] = [142., 149., 162.];
 const BLUE: [f32; 3] = [59., 130., 246.];
+
+/// The colours of `Cat.kt`. `None`: nothing is there.
+fn fur(c: char) -> Option<[f32; 3]> {
+    Some(match c {
+        'K' => [0., 0., 0.],
+        'D' => [20., 21., 24.],
+        'B' => [39., 39., 41.],
+        'M' => [54., 54., 57.],
+        'G' => [76., 76., 79.],
+        'L' => MUTED,
+        _ => return None,
+    })
+}
 
 /// Distances to the white and the blue part of the mark. The middle is 0, 0.
 fn mark(x: f32, y: f32) -> (f32, f32) {
@@ -385,6 +470,7 @@ fn to_yuv([r, g, b]: [f32; 3]) -> [u8; 3] {
 pub enum Text {
     Waiting,
     NoPicture,
+    Rest,
 }
 
 impl Text {
@@ -541,13 +627,38 @@ mod tests {
     #[test]
     fn card_has_a_blue_lower_left_corner() {
         let mut c = Canvas::new(1280, 720);
-        c.draw_card(Text::Waiting);
+        c.draw_card(Text::Waiting, None);
         // The corner of the mark: 23 units of 720 * 0.2 / 46 px from its middle.
         let (left, bottom) = (640 - 72 + 3, 317 + 72 - 4);
         let blue = |x: usize, y: usize| c.uv[y / 2 * 1280 + x / 2 * 2];
         assert!(blue(left, bottom) > 180 && blue(left, 300) < 135);
         assert!(blue(640 + 72 - 3, bottom) < 135, "the lower right one is white");
         assert_eq!(c.y[0], 26, "dark, not black");
+    }
+
+    /// `CARD=<file>`: the card of a pause as a grey picture, to look at.
+    #[test]
+    fn card_picture() {
+        let Some(file) = std::env::var_os("CARD") else { return };
+        let mut c = Canvas::new(1280, 720);
+        c.draw_card(Text::Rest, Some(3));
+        std::fs::write(file, [b"P5 1280 720 255\n", &c.y[..]].concat()).unwrap();
+    }
+
+    #[test]
+    fn the_cat_sleeps_on_every_size() {
+        for (w, h) in [(160, 160), (640, 360), (1920, 1080), (1080, 1920), (3840, 2160)] {
+            let mut c = Canvas::new(w, h);
+            c.draw_card(Text::Rest, Some(0));
+            let ground = c.y[0];
+            assert_eq!(ground, to_yuv(PANEL)[0]);
+            assert!(c.y.iter().filter(|y| **y == to_yuv([0.; 3])[0]).count() > 100, "{w}x{h}: no outline");
+            let first = c.y.clone();
+            c.draw_card(Text::Rest, Some(8));
+            assert!(c.y != first, "it breathes");
+            c.draw_card(Text::Rest, None);
+            assert_eq!(c.y[0], to_yuv(GROUND)[0], "without the cat the mark");
+        }
     }
 
     #[test]

@@ -277,6 +277,7 @@ fn apply(state: &mut State, set: Set) {
     state.mirror = set.mirror.unwrap_or(state.mirror);
     state.rotate = set.rotate.unwrap_or(state.rotate) / 90 % 4 * 90;
     state.lock_turn = set.lock_turn.unwrap_or(state.lock_turn);
+    state.paused = set.paused.unwrap_or(state.paused);
 }
 
 fn caps() -> Caps {
@@ -334,6 +335,8 @@ fn first_state(o: &Options) -> State {
         mirror: false,
         rotate: 0,
         lock_turn: false,
+        paused: false,
+        cat: true,
     }
 }
 

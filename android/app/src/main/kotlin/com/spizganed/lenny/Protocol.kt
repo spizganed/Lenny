@@ -47,6 +47,9 @@ sealed interface Message {
         val mirror: Boolean,
         val rotate: Int,
         @SerialName("lock_turn") val lockTurn: Boolean,
+        /** The camera is off on purpose. The PC shows a card, with the cat when [cat] is on. */
+        val paused: Boolean = false,
+        val cat: Boolean = false,
     ) : Message
     @Serializable @SerialName("status") data class Status(val status: Health) : Message
     @Serializable @SerialName("phone") data class Phone(val battery: Int, val charging: Boolean, val thermal: Int) : Message
@@ -75,6 +78,7 @@ sealed interface Message {
         val mirror: Boolean? = null,
         val rotate: Int? = null,
         @SerialName("lock_turn") val lockTurn: Boolean? = null,
+        val paused: Boolean? = null,
     ) : Message
     @Serializable @SerialName("keyframe") data object Keyframe : Message
     @Serializable @SerialName("ping") data class Ping(val t1: Long) : Message

@@ -15,6 +15,10 @@ use crate::{CameraStatus, Crop, Fit, Link, Output, Picture};
 
 /// After this long without a new frame, other apps get the card.
 const STALE: Duration = Duration::from_secs(1);
+/// After a pause the card stays this long, until the camera of the phone runs.
+const RETURN: Duration = Duration::from_secs(3);
+/// The sleeping cat moves this often.
+const BREATH: Duration = Duration::from_millis(250);
 const GLIDE: Duration = Duration::from_millis(300);
 /// Between two tries to open the camera.
 const RETRY: Duration = Duration::from_secs(5);
@@ -36,6 +40,8 @@ impl Shot {
 
 pub struct Wanted {
     pub shot: Option<Arc<Shot>>,
+    /// The user hides: a card in place of the picture, with the cat or without.
+    pub rest: Option<bool>,
     pub output: Output,
     pub crop: Crop,
     pub preview: Option<(u32, u32)>,
@@ -51,7 +57,8 @@ pub struct Stage {
 
 impl Stage {
     pub fn new(output: Output) -> Self {
-        let wanted = Wanted { shot: None, output, crop: Crop::default(), preview: None, check: false, stop: false };
+        let wanted =
+            Wanted { shot: None, rest: None, output, crop: Crop::default(), preview: None, check: false, stop: false };
         Self { wanted: Mutex::new(wanted), news: Condvar::new(), picture: Mutex::new(None) }
     }
 
@@ -95,6 +102,11 @@ impl Glide {
     }
 }
 
+/// Which picture of the sleeping cat.
+fn breath(since: Instant, now: Instant) -> usize {
+    (now.duration_since(since).as_millis() / BREATH.as_millis()) as usize
+}
+
 /// When to give the camera its next frame. The rate is steady, but a new
 /// picture may come up to half a frame early, and a repeated one waits half a
 /// frame for a new one. So a picture of the phone goes out as it comes.
@@ -119,7 +131,8 @@ impl Pace {
 #[derive(PartialEq)]
 enum Drawn {
     Nothing,
-    Card(Text),
+    /// With the step of the cat.
+    Card(Text, Option<usize>),
     Shot(Crop, Fit),
 }
 
@@ -199,11 +212,12 @@ fn feed(shared: &Shared, mut camera: Box<dyn Camera>, format: Format) -> Result<
     let mut pace = Pace { due: now, every: Duration::from_secs(1) / format.fps };
     let mut last: Option<Arc<Shot>> = None;
     let mut drawn = Drawn::Nothing;
-    let mut look = now;
+    let (mut look, begin) = (now, now);
+    let mut rested: Option<(bool, Instant)> = None;
     let start = lock(&shared.stage.wanted).crop;
     let mut glide = Glide { from: start, to: start, start: now };
     loop {
-        let (shot, fit) = {
+        let (shot, fit, rest) = {
             let mut wanted = lock(&shared.stage.wanted);
             loop {
                 let o = wanted.output;
@@ -221,14 +235,22 @@ fn feed(shared: &Shared, mut camera: Box<dyn Camera>, format: Format) -> Result<
                 return Ok(());
             }
             glide.aim(wanted.crop, Instant::now());
-            (wanted.shot.clone(), wanted.output.fit)
+            (wanted.shot.clone(), wanted.output.fit, wanted.rest)
         };
         let now = Instant::now();
         let fresh = is_new(&shot, &last);
-        let draw = match &shot {
-            Some(shot) if now.duration_since(shot.at) < STALE => Drawn::Shot(glide.at(now), fit),
-            Some(_) if matches!(shared.snapshot().link, Link::Live(_)) => Drawn::Card(Text::NoPicture),
-            _ => Drawn::Card(Text::Waiting),
+        if let Some(cat) = rest {
+            rested = Some((cat, now + RETURN));
+        }
+        let old = shot.as_ref().is_none_or(|s| now.duration_since(s.at) >= STALE);
+        let live = || matches!(shared.snapshot().link, Link::Live(_));
+        let draw = match (&shot, rested) {
+            (_, Some((cat, until))) if rest.is_some() || old && now < until && live() => {
+                Drawn::Card(Text::Rest, cat.then(|| breath(begin, now)))
+            }
+            (Some(_), _) if !old => Drawn::Shot(glide.at(now), fit),
+            (Some(_), _) if live() => Drawn::Card(Text::NoPicture, None),
+            _ => Drawn::Card(Text::Waiting, None),
         };
         if draw != drawn || fresh && matches!(draw, Drawn::Shot(..)) {
             match (&draw, &shot) {
@@ -237,7 +259,7 @@ fn feed(shared: &Shared, mut camera: Box<dyn Camera>, format: Format) -> Result<
                         log::warn!("a picture could not be drawn: {e}");
                     }
                 }
-                (Drawn::Card(text), _) => canvas.draw_card(*text),
+                (Drawn::Card(text, cat), _) => canvas.draw_card(*text, *cat),
                 _ => {}
             }
             drawn = draw;
@@ -260,28 +282,43 @@ fn feed(shared: &Shared, mut camera: Box<dyn Camera>, format: Format) -> Result<
 /// another size for OBS.
 pub fn feed_obs(shared: &Shared) {
     let (mut native, mut last) = (Native::default(), None);
+    let (mut card, mut size, begin): (Option<Canvas>, _, _) = (None, (1280, 720), Instant::now());
     let (mut writer, mut look): (Option<Writer>, _) = (None, Instant::now());
     loop {
-        let crop = {
+        let (crop, rest) = {
             let mut wanted = lock(&shared.stage.wanted);
             while !wanted.stop && !is_new(&wanted.shot, &last) {
+                if wanted.rest.is_some() {
+                    wanted = wait_news(shared, wanted, BREATH);
+                    break;
+                }
                 wanted = shared.stage.news.wait(wanted).unwrap_or_else(std::sync::PoisonError::into_inner);
             }
             if wanted.stop {
                 return;
             }
             last = wanted.shot.clone();
-            wanted.crop
+            (wanted.crop, wanted.rest)
         };
-        writer = writer.filter(|w| last.is_some() && w.in_use());
+        writer = writer.filter(|w| (last.is_some() || rest.is_some()) && w.in_use());
         if writer.is_none() && look <= Instant::now() {
             look = Instant::now() + STALE;
             writer = Writer::open().ok();
         }
-        if let (Some(shot), Some(writer)) = (&last, &mut writer)
-            && let Err(e) = native.draw(shot, crop, writer)
-        {
-            log::warn!("no picture for OBS: {e}");
+        let Some(writer) = &mut writer else { continue };
+        if let Some(cat) = rest {
+            // In the size of the last picture: another one would move things in the scene.
+            let canvas = card.get_or_insert_with(|| Canvas::new(size.0, size.1));
+            canvas.draw_card(Text::Rest, cat.then(|| breath(begin, Instant::now())));
+            if let Err(e) = canvas.write(writer) {
+                log::warn!("no card for OBS: {e}");
+            }
+        } else if let Some(shot) = &last {
+            card = None;
+            match native.draw(shot, crop, writer) {
+                Ok(now) => size = now,
+                Err(e) => log::warn!("no picture for OBS: {e}"),
+            }
         }
     }
 }

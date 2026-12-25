@@ -307,7 +307,7 @@ impl Session {
 }
 
 fn run(shared: &Arc<Shared>, session: &Arc<Session>, mut reader: Reader, secret: Option<String>) {
-    shared.stage.change(|s| s.shot = None);
+    shared.stage.change(|s| (s.shot, s.rest) = (None, None));
     // HEVC only with a decoder in hardware: in software it costs far more than H.264.
     let mut codecs = vec![Codec::H264];
     if !shared.decoders().hevc.is_empty() {
@@ -347,7 +347,7 @@ fn run(shared: &Arc<Shared>, session: &Arc<Session>, mut reader: Reader, secret:
             i.lost_at = Some(Instant::now());
             i.snap.link = if bye { Link::Waiting } else { Link::Lost { name: session.name.clone() } };
             if bye {
-                shared.stage.change(|s| s.shot = None);
+                shared.stage.change(|s| (s.shot, s.rest) = (None, None));
             }
         }
     });
@@ -355,6 +355,7 @@ fn run(shared: &Arc<Shared>, session: &Arc<Session>, mut reader: Reader, secret:
 
 fn read_control(shared: &Shared, session: &Arc<Session>, reader: &mut Reader) -> io::Result<()> {
     let (mut caps, mut state): (Option<Caps>, Option<State>) = (None, None);
+    let mut rest = None;
     let (mut status, mut phone, mut notice): (Status, Option<Phone>, Option<String>) = (Status::Live, None, None);
     loop {
         match read_message(reader, MAX_LEN)? {
@@ -413,6 +414,11 @@ fn read_control(shared: &Shared, session: &Arc<Session>, reader: &mut Reader) ->
                     decoder: seen.decoder.into(),
                     notice: None,
                 }));
+            }
+            let now = state.paused.then_some(state.cat);
+            if rest != now {
+                rest = now;
+                shared.stage.change(|s| s.rest = now);
             }
             if let Link::Live(live) = &mut i.snap.link {
                 live.caps.clone_from(caps);

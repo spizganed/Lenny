@@ -50,6 +50,14 @@ class Stream(
     var lost by mutableIntStateOf(0)
         private set
 
+    /** Nothing is sent, and the camera is free, until it is false again. */
+    var paused = false
+        set(v) {
+            if (field == v) return
+            field = v
+            apply()
+        }
+
     var quality: Quality? = Quality.Balanced
         private set
     /** Picked by hand, in place of [quality]. */
@@ -221,7 +229,7 @@ class Stream(
     private suspend fun switch(): Boolean {
         val old = encoder
         val side = camera.side
-        if (!on || tooHot || side == null) {
+        if (!on || paused || tooHot || side == null) {
             if (old == null) return true
             encoder = null
             camera.feed(null) { old?.release() }

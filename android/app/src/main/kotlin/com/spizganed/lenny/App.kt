@@ -134,6 +134,7 @@ class App(private val context: Context) {
         set(v) {
             catState = v
             prefs.edit { putBoolean("cat", v) }
+            tell()
         }
     private var volumeState by mutableStateOf(prefs.getBoolean("volume", true))
     /** The volume buttons zoom while live. */
@@ -231,6 +232,20 @@ class App(private val context: Context) {
 
     // ---- Camera ----
 
+    private var pausedState by mutableStateOf(false)
+    /** Live, but the camera is off. Other apps on the PC see a card. */
+    var paused
+        get() = pausedState
+        set(v) {
+            if (v == pausedState || v && link !is Link.Live) return
+            pausedState = v
+            Journal.add(if (v) "paused" else "goes on")
+            if (v) controls = controls.copy(torch = false)
+            stream.paused = v
+            show()
+            tell()
+        }
+
     fun control(change: Controls.() -> Controls) {
         controls = controls.change()
         camera.apply(controls)
@@ -317,7 +332,7 @@ class App(private val context: Context) {
     }
 
     private fun show() {
-        camera.visible(visible && !dark)
+        camera.visible(visible && !dark && !paused)
         if (visible || link != Link.Off) turns.enable() else turns.disable()
         scan(scanning)
     }
@@ -478,6 +493,7 @@ class App(private val context: Context) {
         job = null
         connection = null
         stream.stop()
+        paused = false
         controls = controls.copy(torch = false)
         camera.apply(controls)
         link = Link.Off
@@ -611,6 +627,7 @@ class App(private val context: Context) {
         m.mirror?.let { mirror = it }
         m.rotate?.let { rotate = it }
         m.lockTurn?.let { lockTurn = it }
+        m.paused?.let { paused = it }
         m.quality?.let { quality = it }
         m.mode?.let { stream.pick(it) }
         ack = m.req
@@ -663,6 +680,8 @@ class App(private val context: Context) {
             mirror = mirror,
             rotate = rotate,
             lockTurn = lockTurn,
+            paused = paused,
+            cat = cat,
         )
         if (state != told) c.send(state)
         told = state

@@ -255,6 +255,29 @@ fn end_to_end_in_software() {
     end_to_end(Some(Tested::default()));
 }
 
+/// The frames of the phone still come here, but nobody may see them.
+#[test]
+fn a_pause_hides_the_picture() {
+    let rig = Rig::new();
+    let _phone = run(rig.phone("a"));
+    rig.wait("picture", |s| live(s).is_some_and(|l| l.fps > 20.));
+    let corner = || lock(&rig.tape).y[0];
+    let pause = |on| rig.engine().send(Command::Set(Set { paused: Some(on), ..Default::default() }));
+    pause(true);
+    rig.wait("pause", |s| live(s).is_some_and(|l| l.state.paused));
+    thread::sleep(Duration::from_millis(200));
+    let card = corner();
+    for _ in 0..20 {
+        assert_eq!(corner(), card, "the card stays");
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(card, 55, "the ground of the card with the cat");
+    pause(false);
+    rig.wait("picture again", |s| live(s).is_some_and(|l| !l.state.paused));
+    thread::sleep(Duration::from_millis(200));
+    assert_ne!(corner(), card);
+}
+
 #[test]
 fn a_decoder_that_fails_does_not_end_the_link() {
     // D3D11 on Linux and VA-API on Windows never open.
