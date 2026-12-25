@@ -273,8 +273,12 @@ impl Lenny {
             .when(found, |el| el.child(page(line("notes", assets::NEWS, "What's new"), Page::News, cx)))
             .child(daily);
         let help = card("Help", p)
-            .child(line("again", assets::PHONE, "How to set up Lenny").on_click(cx.listener(|this, _, _, cx| {
+            .child(line("again", assets::NEWS, "How to set up Lenny").on_click(cx.listener(|this, _, _, cx| {
                 (this.settings, this.guide) = (false, Some(0));
+                cx.notify();
+            })))
+            .child(line("get-app", assets::PHONE, "Get the phone app").on_click(cx.listener(|this, _, _, cx| {
+                (this.settings, this.guide) = (false, Some(1));
                 cx.notify();
             })))
             .child(

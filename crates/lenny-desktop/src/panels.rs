@@ -217,7 +217,7 @@ impl Lenny {
         let at = self.springs.to("page", page as f32, Motion::SCENE, window);
         let ink = *p;
         let h = f32::from(window.viewport_size().height);
-        let room = (h - 390.).clamp(90., 320.);
+        let room = (h - 402.).clamp(90., 320.);
         // In the frame, in place of the lens. On the second page it shares the frame with a code.
         let cat = self.prefs.cat;
         let pixel = (room / 90.).floor().clamp(1., 3.) - if page == 1 && room > 180. { 1. } else { 0. };
@@ -283,11 +283,14 @@ impl Lenny {
             },
         };
         let extra: AnyElement = match page {
-            1 => tap(row(), "open", "Open the download page here", transparent_black(), p)
+            1 => tap(row(), "open", "Open the release page", p.control, p)
                 .h(px(40.))
-                .px(px(16.))
+                .mt(px(12.))
+                .px(px(18.))
+                .gap(px(8.))
                 .rounded_full()
-                .child(txt("Open the download page here", 15., 500, p.accent))
+                .child(icon(assets::DOWNLOAD, 16., p.text))
+                .child(txt("Open the release page", 14., 600, p.text))
                 .on_click(|_, _, cx| cx.open_url(DOWNLOAD))
                 .into_any_element(),
             2 if missing.as_ref().is_some_and(|m| m.1.is_some()) => {
