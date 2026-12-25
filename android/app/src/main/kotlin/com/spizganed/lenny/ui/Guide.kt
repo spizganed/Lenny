@@ -59,7 +59,7 @@ private val PAGES = listOf(
  * into a monitor, then closes into a phone, and follows the finger.
  */
 @Composable
-fun Guide(app: App, allowed: Boolean, askCamera: () -> Unit) = AnimatedVisibility(
+fun Guide(app: App, allowed: Boolean, askCamera: () -> Unit, finger: () -> Offset?) = AnimatedVisibility(
     app.guide, enter = fadeIn(tween(200)), exit = fadeOut(tween(260)) + scaleOut(spring(1f, 300f), 1.06f),
 ) {
     val p = LocalPalette.current
@@ -105,7 +105,8 @@ fun Guide(app: App, allowed: Boolean, askCamera: () -> Unit) = AnimatedVisibilit
                     s * (0.46f - 0.04f * pc + 0.24f * phone),
                 )
                 val u = s * 0.46f / 940f
-                mark(p, frame, (1f - 0.45f * pc - 0.45f * phone) * born.value, u = u)
+                // On the first page the cat is in the frame, in place of the lens.
+                mark(p, frame, 0.55f * at.coerceIn(0f, 1f), u = u)
                 // The foot of the monitor grows out of it.
                 if (pc > 0.01f) {
                     val w = 62f * u
@@ -114,6 +115,15 @@ fun Guide(app: App, allowed: Boolean, askCamera: () -> Unit) = AnimatedVisibilit
                     drawRoundRect(p.muted, Offset(center.x - half, low + s * 0.07f), Size(half * 2, w), CornerRadius(w), alpha = pc)
                 }
             }
+            Box(
+                Modifier.fillMaxSize().padding(bottom = 170.dp).graphicsLayer {
+                    val away = (pages.currentPage + pages.currentPageOffsetFraction).coerceIn(0f, 1f)
+                    alpha = born.value.coerceIn(0f, 1f) * (1 - away)
+                    scaleX = 1 - 0.4f * away
+                    scaleY = scaleX
+                },
+                Alignment.Center,
+            ) { if (pages.currentPage == 0) Cat(finger, joy = false, pixel = 3.dp) }
         }
         Dots(pages.currentPage + pages.currentPageOffsetFraction)
         Column(Modifier.widthIn(max = 480.dp).padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {

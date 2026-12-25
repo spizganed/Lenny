@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -82,6 +83,12 @@ fun Screen(app: App, allowed: Boolean, askCamera: () -> Unit) {
     val back = { pages = pages.dropLast(1) }
     val dark = app.dark
     var touches by remember { mutableIntStateOf(0) }
+    // For the eyes of the cat: here until a moment after the touch.
+    var finger by remember { mutableStateOf<Offset?>(null) }
+    LaunchedEffect(touches) {
+        delay(4000)
+        finger = null
+    }
     LaunchedEffect(live) { if (!live) app.dark(false) }
 
     LaunchedEffect(live, app.idleDark, touches, dark) {
@@ -93,8 +100,12 @@ fun Screen(app: App, allowed: Boolean, askCamera: () -> Unit) {
     BoxWithConstraints(
         Modifier.fillMaxSize().background(p.page).pointerInput(Unit) {
             awaitEachGesture {
-                awaitPointerEvent(PointerEventPass.Initial)
+                var event = awaitPointerEvent(PointerEventPass.Initial)
                 touches++
+                while (event.changes.any { it.pressed }) {
+                    finger = event.changes.first().position
+                    event = awaitPointerEvent(PointerEventPass.Initial)
+                }
             }
         },
     ) {
@@ -164,6 +175,18 @@ fun Screen(app: App, allowed: Boolean, askCamera: () -> Unit) {
                         if (sideways) translationX = size.width * g else translationY = size.height * 0.6f * g
                     },
             ) { ConnectPanel(app, allowed || scene, askCamera, open) }
+            // It sits on the panel, in front of the picture.
+            if (!sideways) Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, bottom = (panelH - 17.dp).coerceAtLeast(0.dp))
+                    .graphicsLayer {
+                        alpha = calm * calm
+                        translationY = panelSize.height * 0.6f * g
+                    },
+            ) { Cat({ finger }, joy = app.computers.isNotEmpty() || app.link !is Link.Off, awake = pages.isEmpty() && !app.guide) }
         }
 
         // Live.
@@ -180,7 +203,7 @@ fun Screen(app: App, allowed: Boolean, askCamera: () -> Unit) {
                 is Page.Licence -> LicencePage(page, back)
             }
         }
-        Guide(app, allowed, askCamera)
+        Guide(app, allowed, askCamera) { finger }
 
         BackHandler(live && !dark) { app.disconnect() }
         BackHandler(app.link is Link.Connecting) { app.disconnect() }
