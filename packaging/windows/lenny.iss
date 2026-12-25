@@ -150,17 +150,33 @@ begin
   Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
 end;
 
+var
+  RemoveAll: Boolean;
+
 { The camera itself goes when the uninstaller unregisters its DLL. }
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
   begin
+    { A silent uninstall keeps them. }
+    RemoveAll := not UninstallSilent and (MsgBox('Remove your Lenny data too?' + #13#10#13#10 +
+      'Yes: settings, paired phones, logs and crash reports are deleted for good. Nothing of Lenny stays.' + #13#10 +
+      'No: they stay here for the next time you install Lenny.',
+      mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES);
     StopLenny;
     { "Start with the computer", set in the app. }
     RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Lenny');
   end;
   if CurUninstallStep = usPostUninstall then
   begin
+    if RemoveAll then
+    begin
+      DelTree(ExpandConstant('{localappdata}\Lenny'), True, True, True);
+      { Lenny 1. }
+      DelTree(ExpandConstant('{userappdata}\Lenny'), True, True, True);
+      { An update that was stopped. }
+      DelTree(ExpandConstant('{%TEMP}\.lenny-update'), True, True, True);
+    end;
     { The OBS folders, when empty. }
     RemoveDir(ExpandConstant('{#ObsDir}'));
     RemoveDir(ExpandConstant('{commonappdata}\obs-studio\plugins\lenny-obs\bin'));

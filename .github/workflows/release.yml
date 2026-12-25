@@ -1,6 +1,6 @@
 name: release
 
-# By hand only. Builds the Windows installer and the AppImage into a draft
+# By hand only. Builds the Windows installer, the AppImage and the phone app into a draft
 # release. Test the draft, then publish it: that makes the tag.
 # How: packaging/README.md
 on:
@@ -170,8 +170,34 @@ jobs:
           path: out/Lenny-*-windows-x64-setup.exe
           if-no-files-found: error
 
+  android:
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build and sign the phone app
+        shell: bash
+        env:
+          KEYSTORE: ${{ secrets.LENNY_ANDROID_KEYSTORE }}
+          LENNY_KEYSTORE_PASSWORD: ${{ secrets.LENNY_ANDROID_PASSWORD }}
+          LENNY_KEYSTORE: ${{ runner.temp }}/lenny-android.p12
+        run: |
+          export JAVA_HOME=$JAVA_HOME_21_X64
+          base64 -d <<< "$KEYSTORE" > "$LENNY_KEYSTORE"
+          mkdir out
+          (cd android && ./gradlew :app:testDebugUnitTest :app:assembleRelease "-PlennyVersion=$VER")
+          cp android/app/build/outputs/apk/release/app-release.apk "out/Lenny-$VER-android.apk"
+          # Another key would lock out every phone that has Lenny.
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs "out/Lenny-$VER-android.apk" \
+            | grep -q "SHA-256 digest: $(cat packaging/android-key.sha256)" || { echo "wrong Android key"; exit 1; }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-android
+          path: out/*
+          if-no-files-found: error
+
   publish:
-    needs: [linux, windows]
+    needs: [linux, windows, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write

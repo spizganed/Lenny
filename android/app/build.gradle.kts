@@ -12,8 +12,18 @@ android {
         applicationId = "com.spizganed.lenny"
         minSdk = 29
         targetSdk = 36 // 37 blocks the local network until the user grants a permission
-        versionCode = 2_00_00
-        versionName = "2.0.0-dev"
+        // Releases: -PlennyVersion=2.1.0
+        versionName = providers.gradleProperty("lennyVersion").getOrElse("2.0.0-dev")
+        versionCode = versionName!!.substringBefore('-').split('.').fold(0) { all, n -> all * 100 + n.toInt() }
+    }
+
+    // All releases need the same key, or no phone takes the update. How: packaging/README.md
+    val keys = System.getenv("LENNY_KEYSTORE")
+    if (keys != null) signingConfigs.create("release") {
+        storeFile = file(keys)
+        storePassword = System.getenv("LENNY_KEYSTORE_PASSWORD")
+        keyAlias = "lenny"
+        keyPassword = storePassword
     }
 
     buildTypes {
@@ -24,6 +34,7 @@ android {
             isDebuggable = false
         }
         release {
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))

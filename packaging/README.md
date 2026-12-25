@@ -1,7 +1,7 @@
 # Release packages
 
-Two formats: the Windows installer (`windows/lenny.iss`) and the AppImage (`linux/appimage.sh`).
-`ffmpeg/build.sh` builds the small FFmpeg in both.
+The Windows installer (`windows/lenny.iss`), the AppImage (`linux/appimage.sh`) and the phone app (`../android`).
+`ffmpeg/build.sh` builds the small FFmpeg of the first two.
 
 ## Update key (once)
 
@@ -19,6 +19,19 @@ openssl pkey -in ~/lenny-update-key.pem -pubout -outform DER | tail -c 32 > crat
 - **Back up the private key** in a safe place outside the repo. Without it no installed Lenny can ever update
   itself again. Never commit it.
 
+## Android key (once)
+
+Android takes an update only with the key of the version before it. `android-key.sha256` is the fingerprint of the
+certificate. The key is a PKCS12 file with the alias `lenny`. Two secrets:
+
+```sh
+base64 -w0 lenny-android.p12 | gh secret set LENNY_ANDROID_KEYSTORE
+gh secret set LENNY_ANDROID_PASSWORD < android-password.txt
+```
+
+**Back it up** like the update key. A build here:
+`LENNY_KEYSTORE=<file> LENNY_KEYSTORE_PASSWORD=<password> ./gradlew :app:assembleRelease -PlennyVersion=2.0.0`
+
 ## Release
 
 1. Push the commit you want to release.
@@ -28,5 +41,5 @@ openssl pkey -in ~/lenny-update-key.pem -pubout -outform DER | tail -c 32 > crat
 
 A version with `-` (`2.0.0-rc.1`) is a pre-release. The app does not offer it.
 
-The draft has the installer, the AppImage, the FFmpeg source, `SHA256SUMS` and `SHA256SUMS.sig`.
+The draft has the installer, the AppImage, the phone app, the FFmpeg source, `SHA256SUMS` and `SHA256SUMS.sig`.
 Keep the FFmpeg source on every release: the GPL asks for it.
