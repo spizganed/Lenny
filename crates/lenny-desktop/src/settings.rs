@@ -45,7 +45,7 @@ impl Section {
     const ALL: [(Self, &'static str, &'static str); 6] = [
         (Self::General, "General", assets::SLIDERS),
         (Self::Camera, "Camera", assets::VIDEO),
-        (Self::Phones, "Phones", assets::PHONE),
+        (Self::Phones, "Devices", assets::PHONE),
         (Self::Keys, "Shortcuts", assets::KEYS),
         (Self::Updates, "Updates", assets::REFRESH),
         (Self::Help, "Help", assets::INFO),
@@ -264,11 +264,11 @@ impl Lenny {
     fn phones(&mut self, snap: &Snapshot, p: &Palette, cx: &mut Context<Self>) -> Div {
         let n = snap.known.len();
         if n == 0 {
-            return col().child(line("No phones yet", "Scan the code on the main view with Lenny on your phone", p));
+            return col().child(line("No devices yet", "Scan the code on the main view with Lenny on your phone", p));
         }
         let open = self.phones_open.unwrap_or(n <= 5);
-        let count = if n == 1 { "1 phone".into() } else { format!("{n} phones") };
-        let head = tap(line("Saved phones", "They connect without asking", p), "phones", "Saved phones", p.panel, p)
+        let count = if n == 1 { "1 device".into() } else { format!("{n} devices") };
+        let head = tap(line("Saved devices", "They connect without asking", p), "phones", "Saved devices", p.panel, p)
             .mx(px(-10.))
             .px(px(10.))
             .aria_toggled(open.into())
