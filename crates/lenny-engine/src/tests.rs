@@ -16,7 +16,7 @@ use crate::decode::Api;
 use crate::engine::{self, Parts};
 use crate::probe::Tested;
 use crate::tls::lock;
-use crate::{ByeReason, Command, Config, Crop, Engine, Fit, Link, Live, Output, Set, Snapshot};
+use crate::{ByeReason, Command, Config, Crop, Engine, Fit, Link, Live, Output, Set, Snapshot, Sprite};
 
 // It brings its own copy of `tls.rs`, to work as an example too.
 #[allow(clippy::duplicate_mod)]
@@ -276,6 +276,28 @@ fn a_pause_hides_the_picture() {
     rig.wait("picture again", |s| live(s).is_some_and(|l| !l.state.paused));
     thread::sleep(Duration::from_millis(200));
     assert_ne!(corner(), card);
+}
+
+/// The cat on the picture of the other apps, and away again.
+#[test]
+fn sprites_reach_the_camera() {
+    let rig = Rig::new();
+    let _phone = run(rig.phone("a"));
+    rig.wait("picture", |s| live(s).is_some_and(|l| l.fps > 20.));
+    // The left lower corner, 1920 x 1080.
+    let corner = || {
+        let tape = lock(&rig.tape);
+        (tape.y[1079 * 1920], tape.y[1079 * 1920 + 1919])
+    };
+    let blue = Sprite { x: 0., y: 1., cell: 0.05, columns: 4, cells: vec![Some([0, 0, 255]); 8] };
+    rig.engine().send(Command::Sprites(vec![blue]));
+    thread::sleep(Duration::from_millis(400));
+    let (left, right) = corner();
+    assert_eq!(left, 32, "blue");
+    assert_ne!(right, 32, "only there");
+    rig.engine().send(Command::Sprites(vec![]));
+    thread::sleep(Duration::from_millis(400));
+    assert_ne!(corner().0, 32, "gone");
 }
 
 #[test]

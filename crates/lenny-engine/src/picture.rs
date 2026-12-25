@@ -10,7 +10,7 @@ use ffmpeg_next::frame::Video;
 use lenny_camera::Frame;
 
 use crate::stage::Shot;
-use crate::{Crop, Fit, Picture};
+use crate::{Crop, Fit, Picture, Sprite};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Rect {
@@ -255,6 +255,35 @@ fn native(upright: (u32, u32), crop: Crop, max: u32) -> ((u32, u32), Crop) {
     ((w, h), Crop { x: crop.x.min(1. - cw), y: crop.y.min(1. - ch), w: cw, h: ch })
 }
 
+/// Sprites on NV12 planes, only inside `place`. Their pixels have even places and sizes, because of the colour.
+fn stamp(y: &mut [u8], uv: &mut [u8], stride: usize, place: Rect, sprites: &[Sprite]) {
+    let (pw, ph) = (place.w as f64, place.h as f64);
+    for s in sprites {
+        if s.columns == 0 || ![s.x, s.y, s.cell].iter().all(|v| v.is_finite()) {
+            continue;
+        }
+        let size = ((s.cell * ph / 2.).round() as i64).clamp(1, 40) * 2;
+        let (columns, rows) = (s.columns as i64, (s.cells.len() / s.columns) as i64);
+        let left = ((s.x.clamp(-1., 2.) * pw) as i64 - columns * size / 2) & !1;
+        let top = ((s.y.clamp(-1., 2.) * ph) as i64 - rows * size) & !1;
+        for (i, cell) in s.cells.iter().enumerate() {
+            let Some([r, g, b]) = cell else { continue };
+            let (x, at) = (left + i as i64 % columns * size, top + i as i64 / columns * size);
+            if x < 0 || at < 0 || x + size > place.w as i64 || at + size > place.h as i64 {
+                continue;
+            }
+            let [light, cb, cr] = to_yuv([*r, *g, *b].map(f32::from));
+            let (x, at, size) = (x as usize + place.x as usize, at as usize + place.y as usize, size as usize);
+            for row in at..at + size {
+                y[row * stride + x..][..size].fill(light);
+            }
+            for row in at / 2..(at + size) / 2 {
+                uv[row * stride + x..][..size].as_chunks_mut::<2>().0.fill([cb, cr]);
+            }
+        }
+    }
+}
+
 /// The picture in its own size, for OBS.
 #[derive(Default)]
 pub struct Native(Painter);
@@ -264,6 +293,7 @@ impl Native {
         &mut self,
         shot: &Shot,
         crop: Crop,
+        sprites: &[Sprite],
         writer: &mut lenny_frames::Writer,
     ) -> Result<(u32, u32), ff::Error> {
         let Shot { frame, rotation, mirror, at } = shot;
@@ -271,7 +301,12 @@ impl Native {
         let (size, crop) = native(shot.upright(), crop, lenny_frames::MAX_PIXELS);
         let (part, place) = layout((frame.width(), frame.height()), *rotation, *mirror, crop, size, Fit::Fill);
         let time = lenny_frames::now().saturating_sub(at.elapsed().as_nanos() as u64);
-        writer.write(size, time, |y, uv| self.0.draw(shot, part, place, (y, uv), size.0 as usize))?;
+        writer.write(size, time, |y, uv| {
+            let stride = size.0 as usize;
+            self.0.draw(shot, part, place, (&mut *y, &mut *uv), stride)?;
+            stamp(y, uv, stride, place, sprites);
+            Ok::<(), ff::Error>(())
+        })?;
         Ok(size)
     }
 }
@@ -299,7 +334,7 @@ impl Canvas {
         Frame { y: &self.y, y_stride: stride, uv: &self.uv, uv_stride: stride }
     }
 
-    pub fn draw(&mut self, shot: &Shot, crop: Crop, fit: Fit) -> Result<(), ff::Error> {
+    pub fn draw(&mut self, shot: &Shot, crop: Crop, fit: Fit, sprites: &[Sprite]) -> Result<(), ff::Error> {
         let Shot { frame, rotation, mirror, .. } = shot;
         usable(frame)?;
         let size = (frame.width(), frame.height());
@@ -309,7 +344,9 @@ impl Canvas {
             self.uv.fill(128);
             self.place = Some(place);
         }
-        self.painter.draw(shot, part, place, (&mut self.y, &mut self.uv), self.w as usize)
+        self.painter.draw(shot, part, place, (&mut self.y, &mut self.uv), self.w as usize)?;
+        stamp(&mut self.y, &mut self.uv, self.w as usize, place, sprites);
+        Ok(())
     }
 
     /// The same picture for OBS.
@@ -662,6 +699,22 @@ mod tests {
     }
 
     #[test]
+    fn sprites_stay_in_the_picture() {
+        let (w, h) = (640, 360);
+        let place = rect(200, 0, 240, 360);
+        for (x, at, cell) in [(0.5, 1., 0.02), (0., 0.5, 0.1), (1., 1.1, 0.05), (-9., 9., 9.), (f64::NAN, 0., 1.)] {
+            let (mut y, mut uv) = (vec![16; w * h], vec![128; w * h / 2]);
+            let sprite = Sprite { x, y: at, cell, columns: 5, cells: vec![Some([255, 0, 0]); 20] };
+            stamp(&mut y, &mut uv, w, place, &[sprite]);
+            let bars = |n: usize| !(200..440).contains(&(n % w));
+            assert!(y.iter().enumerate().all(|(n, v)| *v == 16 || !bars(n)), "{x} {at} {cell}: over the bars");
+            let red = y.iter().filter(|v| **v != 16).count();
+            assert_eq!(red > 0, x.abs() <= 1., "{x} {at} {cell}: {red}");
+            assert_eq!(uv.iter().filter(|v| **v != 128).count() * 2, red, "colour and light match");
+        }
+    }
+
+    #[test]
     fn a_turned_frame_keeps_the_canvas_size() {
         let mut frame = Video::new(Pixel::YUV420P, 640, 360);
         for i in 0..3 {
@@ -670,7 +723,7 @@ mod tests {
         let mut c = Canvas::new(1280, 720);
         for rotation in 0..4 {
             let shot = Shot { frame: frame.clone(), rotation, mirror: false, at: std::time::Instant::now() };
-            c.draw(&shot, WHOLE, Fit::Bars).unwrap();
+            c.draw(&shot, WHOLE, Fit::Bars, &[]).unwrap();
             assert_eq!((c.frame().y.len(), c.frame().uv.len()), (1280 * 720, 1280 * 360));
             assert!(c.y[360 * 1280 + 640].abs_diff(200) < 2);
             assert_eq!(c.y[360 * 1280 + 100], if rotation % 2 == 1 { 16 } else { c.y[360 * 1280 + 640] });

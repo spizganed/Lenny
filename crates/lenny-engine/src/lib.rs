@@ -168,6 +168,20 @@ impl Default for Crop {
     }
 }
 
+/// Pixel art over the picture that other apps get, as the cat. It never leaves the picture.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sprite {
+    /// The middle of its lower edge, 0 to 1 from the top left of the part others see.
+    pub x: f64,
+    pub y: f64,
+    /// Size of one of its pixels, in heights of that part.
+    pub cell: f64,
+    /// Pixels in a row.
+    pub columns: usize,
+    /// Red, green, blue. `None`: the camera shows through.
+    pub cells: Vec<Option<[u8; 3]>>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     Allow,
@@ -178,6 +192,8 @@ pub enum Command {
     Forget(String),
     Output(Output),
     Crop(Crop),
+    /// All of them, the last one on top. Empty: only the camera.
+    Sprites(Vec<Sprite>),
     /// Size of the preview on screen in pixels. `None` stops all preview work.
     Preview(Option<(u32, u32)>),
     /// Look for the system camera again, after a fix.

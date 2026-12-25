@@ -12,6 +12,7 @@ mod look;
 mod obs;
 mod panels;
 mod parts;
+mod play;
 mod prefs;
 mod puppet;
 mod settings;

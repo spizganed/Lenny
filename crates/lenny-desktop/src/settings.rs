@@ -13,7 +13,7 @@ use crate::parts::{col, icon, round_button, row, segments, small, switch, tap, t
 use crate::prefs::Prefs;
 
 const SIZES: [(u32, u32, &str); 3] = [(1280, 720, "720p"), (1920, 1080, "1080p"), (3840, 2160, "4K")];
-const KEYS: [(&str, &str); 14] = [
+const KEYS: [(&str, &str); 15] = [
     ("P", "Pause, or go on"),
     ("M", "Mirror"),
     ("R", "Rotate by 90°"),
@@ -24,6 +24,7 @@ const KEYS: [(&str, &str); 14] = [
     ("+ −", "Zoom, or the mouse wheel on the picture"),
     ("0", "Everything back to Auto"),
     ("Click", "Focus there"),
+    ("T", "Toys for the cat"),
     ("H", "Hide the controls"),
     ("F11", "Full screen"),
     ("Ctrl ,", "Settings"),
@@ -222,7 +223,7 @@ impl Lenny {
         let obs = self.obs_line(p, cx);
         col()
             .child(line("Theme", "", p).child(theme))
-            .child(line("The cat", "Keeps you company. Its eyes follow the mouse", p).child(cat))
+            .child(line("The cat", "Drag it, click it for toys, or let it walk through your call", p).child(cat))
             .child(line("Start with the computer", "In the background, ready for your phone", p).child(autostart))
             .children(stay.map(|s| line("Keep running when closed", "Lenny stays in the tray", p).child(s)))
             .children(obs)

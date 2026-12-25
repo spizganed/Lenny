@@ -11,7 +11,7 @@ use lenny_frames::Writer;
 use crate::engine::{OpenCamera, Shared};
 use crate::picture::{Canvas, Native, Preview, Text};
 use crate::tls::lock;
-use crate::{CameraStatus, Crop, Fit, Link, Output, Picture};
+use crate::{CameraStatus, Crop, Fit, Link, Output, Picture, Sprite};
 
 /// After this long without a new frame, other apps get the card.
 const STALE: Duration = Duration::from_secs(1);
@@ -44,6 +44,7 @@ pub struct Wanted {
     pub rest: Option<bool>,
     pub output: Output,
     pub crop: Crop,
+    pub sprites: Arc<[Sprite]>,
     pub preview: Option<(u32, u32)>,
     pub check: bool,
     pub stop: bool,
@@ -57,8 +58,16 @@ pub struct Stage {
 
 impl Stage {
     pub fn new(output: Output) -> Self {
-        let wanted =
-            Wanted { shot: None, rest: None, output, crop: Crop::default(), preview: None, check: false, stop: false };
+        let wanted = Wanted {
+            shot: None,
+            rest: None,
+            output,
+            crop: Crop::default(),
+            sprites: Arc::default(),
+            preview: None,
+            check: false,
+            stop: false,
+        };
         Self { wanted: Mutex::new(wanted), news: Condvar::new(), picture: Mutex::new(None) }
     }
 
@@ -217,7 +226,7 @@ fn feed(shared: &Shared, mut camera: Box<dyn Camera>, format: Format) -> Result<
     let start = lock(&shared.stage.wanted).crop;
     let mut glide = Glide { from: start, to: start, start: now };
     loop {
-        let (shot, fit, rest) = {
+        let (shot, fit, rest, sprites) = {
             let mut wanted = lock(&shared.stage.wanted);
             loop {
                 let o = wanted.output;
@@ -235,7 +244,7 @@ fn feed(shared: &Shared, mut camera: Box<dyn Camera>, format: Format) -> Result<
                 return Ok(());
             }
             glide.aim(wanted.crop, Instant::now());
-            (wanted.shot.clone(), wanted.output.fit, wanted.rest)
+            (wanted.shot.clone(), wanted.output.fit, wanted.rest, wanted.sprites.clone())
         };
         let now = Instant::now();
         let fresh = is_new(&shot, &last);
@@ -255,7 +264,7 @@ fn feed(shared: &Shared, mut camera: Box<dyn Camera>, format: Format) -> Result<
         if draw != drawn || fresh && matches!(draw, Drawn::Shot(..)) {
             match (&draw, &shot) {
                 (Drawn::Shot(crop, fit), Some(shot)) => {
-                    if let Err(e) = canvas.draw(shot, *crop, *fit) {
+                    if let Err(e) = canvas.draw(shot, *crop, *fit, &sprites) {
                         log::warn!("a picture could not be drawn: {e}");
                     }
                 }
@@ -285,7 +294,7 @@ pub fn feed_obs(shared: &Shared) {
     let (mut card, mut size, begin): (Option<Canvas>, _, _) = (None, (1280, 720), Instant::now());
     let (mut writer, mut look): (Option<Writer>, _) = (None, Instant::now());
     loop {
-        let (crop, rest) = {
+        let (crop, rest, sprites) = {
             let mut wanted = lock(&shared.stage.wanted);
             while !wanted.stop && !is_new(&wanted.shot, &last) {
                 if wanted.rest.is_some() {
@@ -298,7 +307,7 @@ pub fn feed_obs(shared: &Shared) {
                 return;
             }
             last = wanted.shot.clone();
-            (wanted.crop, wanted.rest)
+            (wanted.crop, wanted.rest, wanted.sprites.clone())
         };
         writer = writer.filter(|w| (last.is_some() || rest.is_some()) && w.in_use());
         if writer.is_none() && look <= Instant::now() {
@@ -315,7 +324,7 @@ pub fn feed_obs(shared: &Shared) {
             }
         } else if let Some(shot) = &last {
             card = None;
-            match native.draw(shot, crop, writer) {
+            match native.draw(shot, crop, &sprites, writer) {
                 Ok(now) => size = now,
                 Err(e) => log::warn!("no picture for OBS: {e}"),
             }

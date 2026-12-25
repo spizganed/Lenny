@@ -152,7 +152,7 @@ pub enum Mood {
 /// 0xRRGGBB, or `None` where nothing is.
 pub type Cells = [Option<u32>; W * H];
 
-fn colour(c: char) -> Option<u32> {
+pub fn colour(c: char) -> Option<u32> {
     Some(match c {
         'K' => 0x000000,
         'D' => 0x141518,

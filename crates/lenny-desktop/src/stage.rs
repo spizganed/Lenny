@@ -1,6 +1,8 @@
 //! The picture: it keeps its shape in any window, turns with the phone, and
 //! wheel, click and drag work right on it.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -24,6 +26,10 @@ pub struct Stage {
     shown: u64,
     /// Where the whole picture is, also the cut part.
     whole: Rect,
+    /// The part of it that shows: there the cat runs.
+    pub seen: Rc<Cell<Rect>>,
+    /// The pointer is a laser: a click is not for the camera.
+    pub laser: Rc<Cell<bool>>,
     drag: Option<(Point<Pixels>, Point<Pixels>)>,
     asked: Option<(u32, u32)>,
     focused: Instant,
@@ -96,6 +102,8 @@ impl Stage {
             texture: None,
             shown: 0,
             whole: Rect::default(),
+            seen: Rc::default(),
+            laser: Rc::default(),
             drag: None,
             asked: None,
             focused: Instant::now(),
@@ -200,6 +208,7 @@ impl Stage {
         // The shape is sprung, not the edges: a window that is resized keeps up with the pointer.
         let aspect = s("aspect", shape.ln()).exp();
         let seen = fit(aspect, Rect { w: all.w - side, ..all });
+        self.seen.set(seen);
         self.whole =
             Rect { x: seen.x - cx_ / cw * seen.w, y: seen.y - cy / ch * seen.h, w: seen.w / cw, h: seen.h / ch };
         let alpha = self.springs.from("show", 0., if g.hidden { 0. } else { 1. }, Motion::FADE, window);
@@ -272,7 +281,7 @@ impl Render for Stage {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &gpui_kit::MouseDownEvent, _, cx| {
-                    if this.given.live && !this.given.hidden {
+                    if this.given.live && !this.given.hidden && !this.laser.get() {
                         this.drag = Some((e.position, e.position));
                         cx.notify();
                     }

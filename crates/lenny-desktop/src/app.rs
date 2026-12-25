@@ -14,7 +14,7 @@ use gpui_kit::{
 use lenny_engine::{Camera, Command, Engine, Link, Live, Set, Snapshot, State, Status};
 
 use crate::assets;
-use crate::cat::Cat;
+use crate::cat::{Cat, Changed, Yard};
 use crate::help::Help;
 use crate::live::{Do, PANEL, ROOMY};
 use crate::look::{Look, Motion, Palette, Springs, TEXT, cobalt, palette, white};
@@ -83,10 +83,12 @@ impl Lenny {
             }
         })
         .detach();
+        let cat = cx.new(|cx| Cat::new(engine.clone(), cx));
+        cx.subscribe(&cat, |_, _, _: &Changed, cx| cx.notify()).detach();
         let mut this = Self {
             snap: engine.snapshot(),
             stage: cx.new(|_| Stage::new(engine.clone())),
-            cat: cx.new(Cat::new),
+            cat,
             was_usb: false,
             engine,
             springs: Springs::default(),
@@ -249,6 +251,7 @@ impl Lenny {
             "escape" if self.guide.is_some() && self.prefs.guided => self.guide = None,
             "escape" if self.settings => self.settings = false,
             "escape" if self.framing => self.framing = false,
+            "escape" if self.cat.update(cx, |c, cx| c.calm(cx)) => {}
             "escape" if self.over => self.over = false,
             "escape" if window.is_fullscreen() => return window.toggle_fullscreen(),
             _ if m.control || m.alt || m.platform || self.settings || self.guide.is_some() => return,
@@ -257,6 +260,7 @@ impl Lenny {
             // The others are switches: a key that is held must not flicker.
             _ if e.is_held => return,
             "h" => return self.toggle_panel(window, cx),
+            "t" => return self.cat.update(cx, |c, cx| c.toggle_menu(cx)),
             "p" => return self.act(Do::Pause, cx),
             "m" => return self.act(Do::Mirror, cx),
             "r" => return self.act(Do::Rotate, cx),
@@ -415,6 +419,11 @@ impl Render for Lenny {
         });
 
         let grow = self.springs.to("grow", if live.is_some() { 1. } else { 0. }, Motion::SCENE, window);
+        let roams =
+            live.is_some_and(|l| l.status == Status::Live && !self.state(l).paused) && self.prefs.cat && !self.framing;
+        if !roams {
+            self.cat.update(cx, |c, _| c.leave());
+        }
         let body = div()
             .relative()
             .flex_1()
@@ -429,10 +438,12 @@ impl Render for Lenny {
             )
             .children(live.and_then(|l| self.no_picture(l, right, &p, cx)))
             .when(grow < 0.999, |el| el.child(self.connect(&snap, grow, w, h, &p, window, cx)))
-            // It sits on the bar with the numbers and films.
-            .when(live.is_some_and(|l| !self.state(l).paused) && self.prefs.cat && h > 420. && !self.framing, |el| {
-                self.cat.update(cx, |c, _| c.be(Mood::Film, 2.));
-                el.child(div().absolute().right(px(right + 6.)).bottom_0().occlude().child(self.cat.clone()))
+            // It runs on the picture, below the controls.
+            .when(roams, |el| {
+                let stage = self.stage.read(cx);
+                let yard = Yard { seen: stage.seen.clone(), laser: stage.laser.clone() };
+                self.cat.update(cx, |c, _| c.roam(yard));
+                el.child(div().absolute().inset_0().child(self.cat.clone()))
             })
             .when(self.framing, |el| el.child(self.frame_bar(&snap, right, cx)))
             .when_some(live.filter(|_| panel > 0.001), |el, l| el.child(self.side_panel(l, panel, &p, window, cx)));

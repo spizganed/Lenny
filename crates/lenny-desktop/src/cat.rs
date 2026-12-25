@@ -1,13 +1,24 @@
-//! The cat in the window. It looks at the pointer, and waves when it is clicked.
+//! The cat in the window. It looks at the pointer, and waves when it is
+//! clicked. On the live picture it runs free: it can be dragged and has toys,
+//! and the others in the call can see it too.
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Bounds, Context, Pixels, Point, Render, Window, canvas, div, fill, point, px, rgb, size};
+use gpui_kit::{
+    AnyElement, Bounds, Context, CursorStyle, EventEmitter, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, Render, Window, canvas, div, fill, point, px, rgb, size,
+};
+use lenny_engine::{Command, Engine, Sprite};
 
+use crate::look::palette;
+use crate::parts::{row, small};
+use crate::play::{Play, Pose, Thing, Toy};
 use crate::puppet::{H, LEFT, Mood, Puppet, TOP, W};
+use crate::stage::Rect;
 
 const FRAME: Duration = Duration::from_millis(16);
 /// Nobody draws it: look again after this time.
@@ -15,7 +26,20 @@ const REST: Duration = Duration::from_millis(250);
 /// So far away the eyes are all the way to the side.
 const REACH: f32 = 260.;
 
+/// Where the cat runs, from the stage.
+#[derive(Clone)]
+pub struct Yard {
+    pub seen: Rc<Cell<Rect>>,
+    /// Tells the stage that the pointer is a laser.
+    pub laser: Rc<Cell<bool>>,
+}
+
+/// A toy came or went, or the others see the cat now.
+pub struct Changed;
+impl EventEmitter<Changed> for Cat {}
+
 pub struct Cat {
+    engine: Arc<dyn Engine>,
     puppet: Puppet,
     /// Size of one of its pixels.
     pixel: f32,
@@ -23,6 +47,49 @@ pub struct Cat {
     /// Between its eyes, in the window.
     face: Rc<Cell<Point<Pixels>>>,
     drawn: bool,
+    /// `None`: it sits where the window puts it.
+    yard: Option<Yard>,
+    play: Play,
+    things: Vec<Thing>,
+    /// Where the button went down on it.
+    pressed: Option<Point<Pixels>>,
+    menu: bool,
+    /// The others see it. Off again at the next start: nobody should be surprised in a call.
+    pub in_call: bool,
+    /// The engine has sprites of ours.
+    sent: bool,
+}
+
+/// Rows of one colour in one piece: column, row, length, colour.
+fn runs(columns: usize, cells: &[Option<u32>]) -> Vec<(usize, usize, usize, u32)> {
+    let mut runs = Vec::new();
+    for (y, row) in cells.chunks(columns).enumerate() {
+        let mut x = 0;
+        while x < row.len() {
+            let from = x;
+            while x < row.len() && row[x] == row[from] {
+                x += 1;
+            }
+            if let Some(c) = row[from] {
+                runs.push((from, y, x - from, c));
+            }
+        }
+    }
+    runs
+}
+
+/// `foot`: the middle of the lower edge.
+fn paint(columns: usize, cells: &[Option<u32>], foot: Point<Pixels>, pixel: f32, window: &mut Window) {
+    // On whole device pixels, or thin lines show between the runs.
+    let scale = window.scale_factor();
+    let cell = (pixel * scale).round().max(1.) / scale;
+    let snap = |v: f32| (v * scale).round() / scale;
+    let left = snap(f32::from(foot.x) - columns as f32 * cell / 2.);
+    let top = snap(f32::from(foot.y)) - (cells.len() / columns.max(1)) as f32 * cell;
+    for (x, y, n, c) in runs(columns, cells) {
+        let at = point(px(left + x as f32 * cell), px(top + y as f32 * cell));
+        window.paint_quad(fill(Bounds::new(at, size(px(n as f32 * cell), px(cell))), rgb(c)));
+    }
 }
 
 /// 1 to 12, from the days since 1970.
@@ -36,20 +103,16 @@ fn month(days: u64) -> u64 {
 }
 
 impl Cat {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(engine: Arc<dyn Engine>, cx: &mut Context<Self>) -> Self {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         cx.spawn(async move |this, cx| {
             let mut last = Instant::now();
             loop {
                 let step = this.update(cx, |this, cx| {
                     let dt = last.elapsed().as_secs_f32().min(0.1);
-                    let look = this.pointer.map(|p| {
-                        let d = p - this.face.get();
-                        let far = |v: Pixels| (f32::from(v) / REACH).clamp(-1., 1.);
-                        (far(d.x), far(d.y))
-                    });
-                    let seen = this.drawn;
-                    if this.puppet.step(dt, look) {
+                    // In a call it moves also when the window is hidden.
+                    let seen = this.drawn || this.in_call && this.yard.is_some();
+                    if this.step(dt, cx) {
                         this.drawn = false;
                         cx.notify();
                     }
@@ -62,11 +125,83 @@ impl Cat {
         })
         .detach();
         Self {
+            engine,
             puppet: Puppet::new(now.subsec_nanos(), month(now.as_secs() / 86_400) == 12),
             pixel: 2.,
             pointer: None,
             face: Rc::default(),
             drawn: false,
+            yard: None,
+            play: Play::new(now.subsec_nanos()),
+            things: Vec::new(),
+            pressed: None,
+            menu: false,
+            in_call: false,
+            sent: false,
+        }
+    }
+
+    /// True: it looks another way than before.
+    fn step(&mut self, dt: f32, cx: &mut Context<Self>) -> bool {
+        let Some(yard) = &self.yard else {
+            let look = self.pointer.map(|p| {
+                let d = p - self.face.get();
+                let far = |v: Pixels| (f32::from(v) / REACH).clamp(-1., 1.);
+                (far(d.x), far(d.y))
+            });
+            return self.puppet.step(dt, look);
+        };
+        let area = yard.seen.get();
+        if area.w < 60. * self.pixel {
+            return false;
+        }
+        let pointer = self.pointer.map(|p| (f32::from(p.x), f32::from(p.y)));
+        self.play.pixel = self.pixel;
+        if self.play.step(dt, area, pointer) {
+            // It has won.
+            self.puppet.hop();
+            cx.emit(Changed);
+        }
+        yard.laser.set(self.play.toy == Toy::Laser);
+        self.puppet.mood = if self.play.toy == Toy::None { Mood::Film } else { Mood::Home };
+        self.puppet.step(dt, self.play.look(pointer));
+        let cat = match self.play.pose(pointer) {
+            Pose::Art(thing) => thing,
+            Pose::Sit => {
+                let (x, y) = self.play.at;
+                // Its body is not in the middle of the drawing.
+                let x = x + (W as f32 / 2. - LEFT as f32 - 12.) * self.pixel;
+                Thing { at: (x, y), columns: W, cells: self.puppet.picture().to_vec() }
+            }
+        };
+        let things: Vec<Thing> = [Some(cat), self.play.toys(pointer)].into_iter().flatten().collect();
+        if things == self.things && self.sent == self.in_call {
+            return false;
+        }
+        self.things = things;
+        self.share(area);
+        true
+    }
+
+    /// The same on the picture of the other apps.
+    fn share(&mut self, area: Rect) {
+        if !self.in_call {
+            return self.hide();
+        }
+        let sprites = self.things.iter().map(|t| Sprite {
+            x: ((t.at.0 - area.x) / area.w) as f64,
+            y: ((t.at.1 - area.y) / area.h) as f64,
+            cell: (self.pixel / area.h) as f64,
+            columns: t.columns,
+            cells: t.cells.iter().map(|c| c.map(|c| [(c >> 16) as u8, (c >> 8) as u8, c as u8])).collect(),
+        });
+        self.engine.send(Command::Sprites(sprites.collect()));
+        self.sent = true;
+    }
+
+    fn hide(&mut self) {
+        if std::mem::take(&mut self.sent) {
+            self.engine.send(Command::Sprites(vec![]));
         }
     }
 
@@ -74,12 +209,59 @@ impl Cat {
         self.pointer = at;
     }
 
-    /// Before each draw of the window.
+    /// It is not on the picture any more, also not in the call.
+    pub fn leave(&mut self) {
+        if let Some(yard) = self.yard.take() {
+            yard.laser.set(false);
+            (self.play.toy, self.menu, self.pressed) = (Toy::None, false, None);
+            self.play.drop();
+            self.hide();
+        }
+    }
+
+    /// Before each draw of the window: it sits in one place.
     pub fn be(&mut self, mood: Mood, pixel: f32) {
+        self.leave();
         if self.puppet.mood != mood && mood != Mood::Sleep {
             self.puppet.hop();
         }
         (self.puppet.mood, self.pixel) = (mood, pixel);
+    }
+
+    /// Before each draw of the window: it runs free on the picture.
+    pub fn roam(&mut self, yard: Yard) {
+        (self.yard, self.pixel) = (Some(yard), 2.);
+    }
+
+    /// The key for the toys.
+    pub fn toggle_menu(&mut self, cx: &mut Context<Self>) {
+        self.menu = self.yard.is_some() && !self.menu;
+        cx.notify();
+    }
+
+    /// Takes the toys away. False: there were none.
+    pub fn calm(&mut self, cx: &mut Context<Self>) -> bool {
+        let had = self.menu || self.play.toy != Toy::None;
+        (self.menu, self.play.toy) = (false, Toy::None);
+        cx.emit(Changed);
+        cx.notify();
+        had
+    }
+
+    pub fn show_in_call(&mut self, on: bool, cx: &mut Context<Self>) {
+        (self.in_call, self.menu) = (on, false);
+        cx.emit(Changed);
+        cx.notify();
+    }
+
+    fn take(&mut self, toy: Toy, cx: &mut Context<Self>) {
+        let toy = if self.play.toy == toy { Toy::None } else { toy };
+        if let Some(yard) = &self.yard {
+            self.play.take(toy, yard.seen.get());
+        }
+        self.menu = false;
+        cx.emit(Changed);
+        cx.notify();
     }
 
     /// Width and height on the screen.
@@ -91,26 +273,113 @@ impl Cat {
     pub fn middle(pixel: f32) -> f32 {
         (LEFT as f32 + 12.) * pixel
     }
+
+    fn free(&mut self, area: Rect, cx: &mut Context<Self>) -> AnyElement {
+        let pixel = self.pixel;
+        let things: Vec<_> = self.things.iter().map(|t| (t.at, t.columns, t.cells.clone())).collect();
+        let (this, corner) = (cx.entity(), self.face.clone());
+        // The place of this element in the window, from the last draw.
+        let origin = self.face.get();
+        let (x, y) = (self.play.at.0 - f32::from(origin.x), self.play.at.1 - f32::from(origin.y));
+        let picture = canvas(
+            |_, _, _| (),
+            move |b, _, window, _| {
+                corner.set(b.origin);
+                for ((x, y), columns, cells) in &things {
+                    paint(*columns, cells, point(px(*x), px(*y)), pixel, window);
+                }
+                // The hand is faster than the cat: these must not depend on what is under the pointer.
+                let t = this.clone();
+                window.on_mouse_event(move |e: &MouseMoveEvent, _, _, cx| {
+                    t.update(cx, |t, _| {
+                        t.pointer = Some(e.position);
+                        let far = t.pressed.is_some_and(|p| (e.position - p).magnitude() > 4.);
+                        if far && !t.play.held() {
+                            t.menu = false;
+                            t.play.grab((e.position.x.into(), e.position.y.into()));
+                        }
+                    });
+                });
+                let t = this.clone();
+                window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| {
+                    t.update(cx, |t, cx| {
+                        if t.pressed.take().is_none() {
+                            return;
+                        }
+                        if t.play.held() {
+                            t.play.drop();
+                        } else {
+                            t.puppet.hop();
+                            t.toggle_menu(cx);
+                        }
+                    });
+                });
+            },
+        )
+        .absolute()
+        .size_full();
+        let body = div()
+            .id("cat-body")
+            .absolute()
+            .left(px(x - 16. * pixel))
+            .top(px(y - 36. * pixel))
+            .w(px(32. * pixel))
+            .h(px(36. * pixel))
+            .occlude()
+            .cursor(if self.play.held() { CursorStyle::ClosedHand } else { CursorStyle::OpenHand })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                    this.pressed = Some(e.position);
+                    cx.stop_propagation();
+                }),
+            );
+        let menu = self.menu.then(|| {
+            const WIDE: f32 = 300.;
+            let p = palette(cx);
+            let label = if self.in_call { "Hide in the call" } else { "Show in the call" };
+            let left = (x - WIDE / 2.).min(area.x - f32::from(origin.x) + area.w - WIDE - 8.).max(8.);
+            row()
+                .absolute()
+                .left(px(left))
+                .top(px((y - 40. * pixel - 48.).max(8.)))
+                .w(px(WIDE))
+                .p(px(6.))
+                .gap(px(6.))
+                .justify_center()
+                .rounded(px(14.))
+                .bg(p.panel)
+                .border_1()
+                .border_color(p.border)
+                .occlude()
+                .child(small("laser", "Laser", p.text, &p).on_click(cx.listener(|t, _, _, cx| t.take(Toy::Laser, cx))))
+                .child(small("ball", "Ball", p.text, &p).on_click(cx.listener(|t, _, _, cx| t.take(Toy::Ball, cx))))
+                .child(
+                    small("in-call", label, p.accent, &p)
+                        .on_click(cx.listener(|t, _, _, cx| t.show_in_call(!t.in_call, cx))),
+                )
+        });
+        // While the pointer is the laser, the cat is no button.
+        let body = (self.play.toy != Toy::Laser).then_some(body);
+        div().size_full().relative().child(picture).children(body).children(menu).into_any_element()
+    }
+}
+
+impl Drop for Cat {
+    fn drop(&mut self) {
+        // Lenny may go on without the window.
+        self.hide();
+    }
 }
 
 impl Render for Cat {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.drawn = true;
-        let (pixel, face) = (self.pixel, self.face.clone());
-        // Rows of one colour in one piece.
-        let mut runs: Vec<(usize, usize, usize, u32)> = Vec::new();
-        for (y, row) in self.puppet.picture().chunks(W).enumerate() {
-            let mut x = 0;
-            while x < W {
-                let from = x;
-                while x < W && row[x] == row[from] {
-                    x += 1;
-                }
-                if let Some(c) = row[from] {
-                    runs.push((from, y, x - from, c));
-                }
-            }
+        if let Some(yard) = &self.yard {
+            let area = yard.seen.get();
+            return self.free(area, cx);
         }
+        let (pixel, face, cells) = (self.pixel, self.face.clone(), self.puppet.picture().to_vec());
         let (w, h) = Self::room(pixel);
         div()
             .id("cat")
@@ -122,22 +391,13 @@ impl Render for Cat {
                 canvas(
                     |_, _, _| (),
                     move |b, _, window, _| {
-                        let eyes = point(px(Self::middle(pixel)), px((TOP as f32 + 11.) * pixel));
-                        face.set(b.origin + eyes);
-                        // On whole device pixels, or thin lines show between the runs.
-                        let scale = window.scale_factor();
-                        let cell = (pixel * scale).round().max(1.) / scale;
-                        let snap = |v: Pixels| px((f32::from(v) * scale).round() / scale);
-                        let (left, floor) = (snap(b.left()), snap(b.bottom()));
-                        for (x, y, n, c) in &runs {
-                            let at = point(left + px(*x as f32 * cell), floor - px((H - y) as f32 * cell));
-                            let run = size(px(*n as f32 * cell), px(cell));
-                            window.paint_quad(fill(Bounds::new(at, run), rgb(*c)));
-                        }
+                        face.set(b.origin + point(px(Self::middle(pixel)), px((TOP as f32 + 11.) * pixel)));
+                        paint(W, &cells, point(b.center().x, b.bottom()), pixel, window);
                     },
                 )
                 .size_full(),
             )
+            .into_any_element()
     }
 }
 

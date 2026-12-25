@@ -289,6 +289,16 @@ impl Lenny {
                     .when(w > 860., |el| el.child(say(format!("{codec}, {}", live.decoder))))
             })
             .child(div().flex_1())
+            .when(self.cat.read(cx).in_call && self.prefs.cat, |el| {
+                el.child(
+                    tap(row(), "cat-in-call", "Hide the cat in the call", transparent_black(), p)
+                        .h(px(22.))
+                        .px(px(8.))
+                        .rounded(px(6.))
+                        .child(txt("Others see the cat", 12., 600, p.accent).whitespace_nowrap())
+                        .on_click(cx.listener(|this, _, _, cx| this.cat.update(cx, |c, cx| c.show_in_call(false, cx)))),
+                )
+            })
             .when(w > 700., |el| {
                 el.child(
                     tap(row(), "camera-state", "Camera settings", transparent_black(), p)

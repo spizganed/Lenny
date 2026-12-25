@@ -215,7 +215,7 @@ impl Engine for Demo {
             Command::Output(o) => self.shared.change(|s| s.output = o),
             Command::Crop(c) => self.shared.change(|s| s.crop = c),
             Command::Forget(id) => self.shared.change(|s| s.known.retain(|k| k.id != id)),
-            Command::CheckCamera => {}
+            Command::CheckCamera | Command::Sprites(_) => {}
             Command::Set(set) => self.shared.change(|s| {
                 let Link::Live(l) = &mut s.link else { return };
                 let st = &mut l.state;

@@ -347,6 +347,7 @@ fn obey(shared: &Arc<Shared>, command: Command) {
             shared.with(|i| i.snap.crop = crop);
             shared.stage.change(|s| s.crop = crop);
         }
+        Command::Sprites(sprites) => shared.stage.change(|s| s.sprites = sprites.into()),
         Command::Preview(size) => {
             shared.stage.change(|s| s.preview = size.map(|(w, h)| (w.clamp(16, 4096), h.clamp(16, 4096))));
         }
