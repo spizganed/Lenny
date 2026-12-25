@@ -42,6 +42,25 @@ const ART: [&str; 35] = [
     "......KKKKKKKKKKKKKKKKKK..",
 ];
 const HEAD: isize = 19;
+/// From row [`HEAD`] on, with one leg less: that paw is up.
+const UP: [&str; 16] = [
+    "......KDDDDDDDDDDDDK......",
+    "......KDDDDDDDDDDDBK......",
+    "......KDDBBBBBBBBBBBK.....",
+    "......KBBBBBBBBBBBBBBK....",
+    "......KBBMBBBBBMBBBBBBDK..",
+    "......KBBMMMMMBBBBBBBBBK..",
+    "......KDBBBMMMBBBBBBBBBBBK",
+    "......KDDBBMMBBBBBDBBDBBBK",
+    "......KDDDDBBBBBBBDDDBBBBK",
+    ".......KDDDDDDBBBBDDBBBBBK",
+    ".......KDDDDDDBBBDDDBBBBBK",
+    ".......KDDDDDDBBBDDDBBBBBK",
+    "........KDDDDDBBBDDDDBBBBK",
+    ".......KBDDDDBBBBBDBBBBBBK",
+    ".......KDDDDKMBBDBDBBBBBK.",
+    ".......KKKKKKKKKKKKKKKKK..",
+];
 /// From row 18 on: both paws hold a phone.
 const FILM: [&str; 17] = [
     ".........KKKKKK...........",
@@ -287,18 +306,15 @@ impl Puppet {
             (25., 30.),
             (38. + 2. * body.min(0.), 30. + body.abs()),
             (38. + tip * if tip > 0. { 5. } else { 7. }, 20. + 3. * tip.max(0.)),
-            (1.5, 1.5),
+            (1.5, 1.5, 1.5),
             'M',
             0.42,
             up,
         );
         if !film {
             for y in HEAD..ART.len() as isize {
-                for (x, c) in ART[y as usize].chars().enumerate() {
-                    // The place of the paw that is up.
-                    let gone = lift > 0.02 && (27..=32).contains(&y) && (7..=9).contains(&x);
-                    self.put(x as isize, y - up, if gone { 'D' } else { c });
-                }
+                let row = if lift > 0.02 { UP[(y - HEAD) as usize] } else { ART[y as usize] };
+                row.chars().enumerate().for_each(|(x, c)| self.put(x as isize, y - up, c));
             }
         }
         let dy = nod - up;
@@ -356,9 +372,13 @@ impl Puppet {
                 22. + 24. * on * (2. * PI * (w - 0.55) / 0.52).sin()
             };
             let a = (-82. + (82. + swing) * lift).to_radians();
-            let (x, y) = (8.5 - (8. + 4. * lift) * a.cos(), 23.5 - (8. + 4. * lift) * a.sin());
-            let elbow = ((8.5 + x) / 2. - 1.5 * lift, (23.5 + y) / 2. + 2.2 * lift);
-            self.limb((8.5, 23.5), elbow, (x, y), (1.7, 2.1), if lift > 0.6 { 'G' } else { 'M' }, 0., up);
+            let (sx, sy) = (9., 23.);
+            let (x, y) = (sx - (8.5 + 3.5 * lift) * a.cos(), sy - (8.5 + 3.5 * lift) * a.sin());
+            let elbow = ((sx + x) / 2. - 1.2 * lift, (sy + y) / 2. + 2. * lift);
+            self.limb((sx, sy), elbow, (x, y), (2.6, 1.9, 2.3), 'B', 0., up);
+            // Toes and the pad.
+            let (x, y) = (round(x), round(y) - up);
+            [(-1, -1), (1, -1), (-1, 1), (0, 1)].into_iter().for_each(|(i, j)| self.put(x + i, y + j, 'G'));
         }
         if playing {
             self.ball(play);
@@ -471,6 +491,15 @@ impl Puppet {
         }
     }
 
+    /// Fur below the head. Its black edge does not count.
+    fn on_body(&self, x: isize, y: isize, up: isize) -> bool {
+        let (col, row) = (x + LEFT as isize, y + TOP as isize);
+        y + up >= HEAD
+            && (0..W as isize).contains(&col)
+            && (0..H as isize).contains(&row)
+            && self.cells[row as usize * W + col as usize].is_some_and(|c| c != 0)
+    }
+
     fn stamp(&mut self, art: &[&str], x0: isize, y0: isize) {
         for (y, row) in art.iter().enumerate() {
             row.chars().enumerate().for_each(|(x, c)| self.put(x0 + x as isize, y0 + y as isize, c));
@@ -484,18 +513,20 @@ impl Puppet {
         a: (f32, f32),
         b: (f32, f32),
         c: (f32, f32),
-        (r, tip_r): (f32, f32),
+        (from, r, tip_r): (f32, f32, f32),
         tip: char,
         shade: f32,
         up: isize,
     ) {
         const STEPS: usize = 32;
+        // An arm grows out of the body, with no line between the two. The tail comes from behind.
+        let grown = from > r;
         for edge in [true, false] {
             for i in 0..=STEPS {
                 let s = i as f32 / STEPS as f32;
                 let at = |a: f32, b: f32, c: f32| (1. - s) * (1. - s) * a + 2. * s * (1. - s) * b + s * s * c;
                 let (cx, cy) = (at(a.0, b.0, c.0), at(a.1, b.1, c.1));
-                let r = if s > 0.78 { tip_r } else { r };
+                let r = if s > 0.78 { tip_r } else { from + (r - from) * (s * 2.).min(1.) };
                 let fur = if s < shade {
                     'D'
                 } else if s > 0.8 {
@@ -511,7 +542,11 @@ impl Puppet {
                         let y = y - up;
                         if edge {
                             let round = [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)];
-                            round.into_iter().for_each(|(x, y)| self.put(x, y, 'K'));
+                            for (x, y) in round {
+                                if !grown || !self.on_body(x, y, up) {
+                                    self.put(x, y, 'K');
+                                }
+                            }
                         } else {
                             self.put(x, y, fur);
                         }

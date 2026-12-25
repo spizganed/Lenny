@@ -74,6 +74,25 @@ private val ART = arrayOf(
     "......KKKKKKKKKKKKKKKKKK..",
 )
 private const val HEAD = 19
+/** From row [HEAD] on, with one leg less: that paw is up. */
+private val UP = arrayOf(
+    "......KDDDDDDDDDDDDK......",
+    "......KDDDDDDDDDDDBK......",
+    "......KDDBBBBBBBBBBBK.....",
+    "......KBBBBBBBBBBBBBBK....",
+    "......KBBMBBBBBMBBBBBBDK..",
+    "......KBBMMMMMBBBBBBBBBK..",
+    "......KDBBBMMMBBBBBBBBBBBK",
+    "......KDDBBMMBBBBBDBBDBBBK",
+    "......KDDDDBBBBBBBDDDBBBBK",
+    ".......KDDDDDDBBBBDDBBBBBK",
+    ".......KDDDDDDBBBDDDBBBBBK",
+    ".......KDDDDDDBBBDDDBBBBBK",
+    "........KDDDDDBBBDDDDBBBBK",
+    ".......KBDDDDBBBBBDBBBBBBK",
+    ".......KDDDDKMBBDBDBBBBBK.",
+    ".......KKKKKKKKKKKKKKKKK..",
+)
 /** From row 18 on: both paws hold a phone. */
 private val FILM = arrayOf(
     ".........KKKKKK...........",
@@ -243,12 +262,11 @@ private class Puppet {
         val tip = sway(t - 0.22f) * calm
         limb(
             25f, 30f, 38f + 2 * minOf(sway, 0f), 30f + abs(sway), if (tip > 0) 38 + 5 * tip else 38 + 7 * tip, 20 + 3 * maxOf(tip, 0f),
-            1.5f, 1.5f, 'M', 0.42f, up,
+            1.5f, 1.5f, 1.5f, 'M', 0.42f, up,
         )
-        if (!film) for (y in HEAD until ART.size) for (x in ART[y].indices) {
-            // The place of the paw that is up.
-            val c = if (lift > 0.02f && y in 27..32 && x in 7..9) 'D' else ART[y][x]
-            put(x, y - up, c)
+        if (!film) for (y in HEAD until ART.size) {
+            val row = if (lift > 0.02f) UP[y - HEAD] else ART[y]
+            for (x in row.indices) put(x, y - up, row[x])
         }
         val dy = nod - up
         if (film) stamp(FILM, 0, 18 - up)
@@ -274,9 +292,11 @@ private class Puppet {
             // It hits the ball each time that comes near.
             val swing = if (push) -12 + 6 * sin(8 * t) else if (playing) -45 + 25 * cos(2 * PI.toFloat() * play) else 22 + 24 * on * sin(2 * PI.toFloat() * (w - 0.55f) / 0.52f)
             val a = Math.toRadians((-82 + (82 + swing) * lift).toDouble())
-            val x = 8.5f - (8 + 4 * lift) * cos(a).toFloat()
-            val y = 23.5f - (8 + 4 * lift) * sin(a).toFloat()
-            limb(8.5f, 23.5f, (8.5f + x) / 2 - 1.5f * lift, (23.5f + y) / 2 + 2.2f * lift, x, y, 1.7f, 2.1f, if (lift > 0.6f) 'G' else 'M', 0f, up)
+            val x = 9f - (8.5f + 3.5f * lift) * cos(a).toFloat()
+            val y = 23f - (8.5f + 3.5f * lift) * sin(a).toFloat()
+            limb(9f, 23f, (9f + x) / 2 - 1.2f * lift, (23f + y) / 2 + 2 * lift, x, y, 2.6f, 1.9f, 2.3f, 'B', 0f, up)
+            // Toes and the pad.
+            for ((i, j) in listOf(-1 to -1, 1 to -1, -1 to 1, 0 to 1)) put(x.roundToInt() + i, y.roundToInt() - up + j, 'G')
         }
         if (playing) ball(play)
         if (push) stamp(BOX, -13, ART.size - BOX.size)
@@ -366,21 +386,33 @@ private class Puppet {
         if (c != '.' && x + LEFT in 0 until W && y + TOP in 0 until H) cells[(y + TOP) * W + x + LEFT] = COLOURS[c.code]
     }
 
+    /** Fur below the head. Its black edge does not count. */
+    private fun onBody(x: Int, y: Int, up: Int): Boolean {
+        if (y + up < HEAD || x + LEFT !in 0 until W || y + TOP !in 0 until H) return false
+        val c = cells[(y + TOP) * W + x + LEFT]
+        return c != 0 && c != COLOURS['K'.code]
+    }
+
     /** A round line on a curve, black around it. The first part, up to [shade], is in the shadow of the body. */
-    private fun limb(x0: Float, y0: Float, x1: Float, y1: Float, x2: Float, y2: Float, r: Float, tipR: Float, tip: Char, shade: Float, up: Int) {
+    private fun limb(x0: Float, y0: Float, x1: Float, y1: Float, x2: Float, y2: Float, from: Float, r: Float, tipR: Float, tip: Char, shade: Float, up: Int) {
+        // An arm grows out of the body, with no line between the two. The tail comes from behind.
+        val grown = from > r
+        fun line(x: Int, y: Int) {
+            if (!grown || !onBody(x, y, up)) put(x, y, 'K')
+        }
         for (edge in listOf(true, false)) for (i in 0..STEPS) {
             val s = i / STEPS.toFloat()
             val cx = (1 - s) * (1 - s) * x0 + 2 * s * (1 - s) * x1 + s * s * x2
             val cy = (1 - s) * (1 - s) * y0 + 2 * s * (1 - s) * y1 + s * s * y2
-            val rr = if (s > 0.78f) tipR else r
+            val rr = if (s > 0.78f) tipR else from + (r - from) * minOf(s * 2, 1f)
             val c = if (s < shade) 'D' else if (s > 0.8f) tip else 'B'
             for (y in (cy - 4).toInt()..(cy + 4).toInt()) for (x in (cx - 4).toInt()..(cx + 4).toInt()) {
                 if ((x - cx) * (x - cx) + (y - cy) * (y - cy) > rr * rr) continue
                 if (!edge) put(x, y - up, c) else {
-                    put(x + 1, y - up, 'K')
-                    put(x - 1, y - up, 'K')
-                    put(x, y + 1 - up, 'K')
-                    put(x, y - 1 - up, 'K')
+                    line(x + 1, y - up)
+                    line(x - 1, y - up)
+                    line(x, y + 1 - up)
+                    line(x, y - 1 - up)
                 }
             }
         }

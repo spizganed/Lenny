@@ -429,6 +429,11 @@ impl Render for Lenny {
             )
             .children(live.and_then(|l| self.no_picture(l, right, &p, cx)))
             .when(grow < 0.999, |el| el.child(self.connect(&snap, grow, w, h, &p, window, cx)))
+            // It sits on the bar with the numbers and films.
+            .when(live.is_some_and(|l| !self.state(l).paused) && self.prefs.cat && h > 420. && !self.framing, |el| {
+                self.cat.update(cx, |c, _| c.be(Mood::Film, 2.));
+                el.child(div().absolute().right(px(right + 6.)).bottom_0().occlude().child(self.cat.clone()))
+            })
             .when(self.framing, |el| el.child(self.frame_bar(&snap, right, cx)))
             .when_some(live.filter(|_| panel > 0.001), |el, l| el.child(self.side_panel(l, panel, &p, window, cx)));
         let status = live.filter(|_| h > 300.).map(|l| self.status_bar(l, &snap, w, &p, cx));
