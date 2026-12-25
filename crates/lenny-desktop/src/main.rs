@@ -3,14 +3,17 @@
 mod app;
 mod assets;
 mod background;
+mod cat;
 mod connect;
 mod demo;
 mod help;
 mod live;
 mod look;
+mod obs;
 mod panels;
 mod parts;
 mod prefs;
+mod puppet;
 mod stage;
 mod tools;
 

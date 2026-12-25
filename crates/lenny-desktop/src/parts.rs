@@ -125,6 +125,19 @@ pub fn segments(
         }))
 }
 
+/// A group of settings with its name.
+pub fn card(name: &'static str, p: &Palette) -> Div {
+    col()
+        .mt(px(14.))
+        .px(px(16.))
+        .py(px(12.))
+        .rounded(px(20.))
+        .bg(p.panel)
+        .border_1()
+        .border_color(p.border)
+        .child(txt(name, 13., 600, p.muted))
+}
+
 pub fn switch(id: &'static str, label: &'static str, on: bool, at: f32, p: &Palette) -> Stateful<Div> {
     let track = mix(p.border, cobalt(), at.clamp(0., 1.));
     tap(row().justify_between(), id, label, transparent_black(), p)

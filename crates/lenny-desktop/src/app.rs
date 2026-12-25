@@ -6,14 +6,16 @@ use std::time::{Duration, Instant};
 
 use async_channel::Receiver;
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, MouseMoveEvent, Render, Subscription, Window, div, px, transparent_black};
+use gpui_kit::{AnyElement, Context, Entity, MouseMoveEvent, Render, Subscription, Window, div, px, transparent_black};
 use lenny_engine::{Camera, Command, Crop, Engine, Link, Live, Set, Snapshot, State, Status};
 
 use crate::assets;
+use crate::cat::Cat;
 use crate::help::Help;
 use crate::look::{Look, Motion, Palette, Springs, TEXT, palette};
-use crate::parts::{Dial, col, icon, logo, round_button, row, spinner, title, txt};
+use crate::parts::{Dial, button, col, icon, logo, round_button, row, spinner, title, txt};
 use crate::prefs::Prefs;
+use crate::puppet::Mood;
 use crate::stage::{Given, Stage};
 
 /// Controls over the picture hide after this time without a move of the pointer.
@@ -28,6 +30,9 @@ pub struct Lenny {
     pub engine: Arc<dyn Engine>,
     pub snap: Arc<Snapshot>,
     pub stage: Entity<Stage>,
+    pub cat: Entity<Cat>,
+    /// The last link was over USB, to know what to show when it is lost.
+    pub was_usb: bool,
     pub springs: Springs,
     pub prefs: Prefs,
     pub dir: PathBuf,
@@ -71,6 +76,8 @@ impl Lenny {
         let mut this = Self {
             snap: engine.snapshot(),
             stage: cx.new(|_| Stage::new(engine.clone())),
+            cat: cx.new(Cat::new),
+            was_usb: false,
             engine,
             springs: Springs::default(),
             guide: (!prefs.guided).then_some(0),
@@ -95,6 +102,9 @@ impl Lenny {
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let snap = self.engine.snapshot();
+        if let Link::Live(live) = &snap.link {
+            self.was_usb = live.usb;
+        }
         if !Arc::ptr_eq(&snap, &self.snap) {
             self.snap = snap;
             cx.notify();
@@ -122,6 +132,7 @@ impl Lenny {
         all.zoom = set.zoom.or(all.zoom);
         all.quality = set.quality.or(all.quality);
         all.mirror = set.mirror.or(all.mirror);
+        all.paused = set.paused.or(all.paused);
         all.controls.extend(set.controls);
         self.mine = Some((all, now));
         cx.spawn(async move |this, cx| {
@@ -141,6 +152,7 @@ impl Lenny {
             s.zoom = m.zoom.unwrap_or(s.zoom);
             s.quality = m.quality.or(s.quality);
             s.mirror = m.mirror.unwrap_or(s.mirror);
+            s.paused = m.paused.unwrap_or(s.paused);
             s.controls.extend(m.controls.clone());
         }
         s
@@ -163,7 +175,15 @@ impl Lenny {
             .pr(px(6.))
             .when_some(live, |el, live| {
                 let state = self.state(live);
-                el.child(
+                let (path, name) = if state.paused {
+                    (assets::PLAY, "Show my camera again")
+                } else {
+                    (assets::PAUSE, "Pause, camera off")
+                };
+                el.child(round_button("pause", path, name, side, state.paused, none, p).on_click(cx.listener(
+                    move |this, _, _, cx| this.set(Set { paused: Some(!state.paused), ..Default::default() }, cx),
+                )))
+                .child(
                     round_button("frame", assets::FRAME, "Frame a part of the picture", side, self.framing, none, p)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.framing = !this.framing;
@@ -239,7 +259,10 @@ impl Lenny {
     }
 
     /// What stands in place of the picture.
-    fn no_picture(&self, live: &Live, p: &Palette) -> Option<impl IntoElement + use<>> {
+    fn no_picture(&self, live: &Live, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.state(live).paused {
+            return Some(self.paused(live, cx));
+        }
         let (head, body) = match live.status {
             Status::Live if self.stage_empty(live) => ("Starting the camera", ""),
             Status::Live => return None,
@@ -258,8 +281,31 @@ impl Lenny {
                 .gap(px(8.))
                 .when(live.status == Status::Live, |el| el.child(spinner(24., p.accent)))
                 .child(title(head, 20., crate::look::white()))
-                .child(txt(body, 14., 400, crate::look::on_stage().muted)),
+                .child(txt(body, 14., 400, crate::look::on_stage().muted))
+                .into_any_element(),
         )
+    }
+
+    fn paused(&self, live: &Live, cx: &mut Context<Self>) -> AnyElement {
+        let p = crate::look::on_stage();
+        let seen =
+            if live.state.cat { "Others see a sleeping cat" } else { "Others see \u{201c}Be right back\u{201d}" };
+        if self.prefs.cat {
+            self.cat.update(cx, |c, _| c.be(Mood::Sleep, 3.));
+        }
+        col()
+            .absolute()
+            .inset_0()
+            .items_center()
+            .justify_center()
+            .gap(px(8.))
+            .when(self.prefs.cat, |el| el.child(self.cat.clone()))
+            .child(title("Your camera is off", 20., crate::look::white()))
+            .child(txt(seen, 14., 400, p.muted))
+            .child(button("go-on", "Go on", true, &p).mt(px(10.)).on_click(
+                cx.listener(|this, _, _, cx| this.set(Set { paused: Some(false), ..Default::default() }, cx)),
+            ))
+            .into_any_element()
     }
 
     fn stage_empty(&self, _: &Live) -> bool {
@@ -307,7 +353,7 @@ impl Render for Lenny {
             let camera = self.camera(l);
             Given {
                 live: true,
-                hidden: l.status != Status::Live,
+                hidden: l.status != Status::Live || state.paused,
                 size: l.size,
                 crop: snap.crop,
                 framing: self.framing,
@@ -329,7 +375,11 @@ impl Render for Lenny {
         let grow = self.springs.to("grow", if live.is_some() { 1. } else { 0. }, Motion::SCENE, window);
         let shown = self.springs.to(
             "controls",
-            if live.is_some() && !tiny && (awake || beside) && !self.framing { 1. } else { 0. },
+            if live.is_some_and(|l| !self.state(l).paused) && !tiny && (awake || beside) && !self.framing {
+                1.
+            } else {
+                0.
+            },
             Motion::PART,
             window,
         );
@@ -345,7 +395,7 @@ impl Render for Lenny {
                     .opacity(grow.clamp(0., 1.))
                     .when(grow > 0.001, |el| el.child(self.stage.clone())),
             )
-            .children(live.and_then(|l| self.no_picture(l, &p)))
+            .children(live.and_then(|l| self.no_picture(l, &p, cx)))
             .when(grow < 0.999, |el| el.child(self.connect(&snap, grow, w, h, &p, window, cx)))
             .when_some(live.filter(|_| shown > 0.001), |el, l| el.child(self.dock(l, beside, shown, window, cx)))
             .when(self.framing, |el| el.child(self.frame_bar(&snap, cx)))
@@ -361,7 +411,8 @@ impl Render for Lenny {
             .font_family(TEXT)
             .bg(p.page)
             .text_color(p.text)
-            .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _, cx| {
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+                this.cat.update(cx, |c, _| c.point_at(Some(e.position)));
                 let was = this.moved.elapsed();
                 this.moved = Instant::now();
                 if was >= HIDE {

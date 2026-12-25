@@ -12,7 +12,7 @@ use crate::app::Lenny;
 use crate::assets;
 use crate::background;
 use crate::look::{Palette, TEXT, cobalt, white};
-use crate::parts::{button, col, icon, round_button, row, spinner, tap, title, txt};
+use crate::parts::{button, card, col, icon, round_button, row, spinner, tap, title, txt};
 
 /// Also looks again while the window stays open for days.
 const LOOK: Duration = Duration::from_secs(60 * 60);
@@ -24,6 +24,8 @@ pub struct Help {
     crashed: bool,
     /// The report is in the clipboard. For a short time.
     copied: bool,
+    /// What came of the last try to add the plugin to OBS.
+    obs: Option<std::io::Result<()>>,
     /// A page over the settings.
     page: Option<Page>,
 }
@@ -57,6 +59,7 @@ impl Lenny {
     /// Once, when the window opens.
     pub fn start_help(&mut self, cx: &mut Context<Self>) {
         self.help.crashed = crash::last().is_some();
+        crate::obs::refresh();
         cx.spawn(async move |this, cx| {
             loop {
                 let looked = this.update(cx, |this, cx| {
@@ -192,6 +195,10 @@ impl Lenny {
                     };
                     (format!("Lenny {} is here", r.version), body, vec![later, news, get])
                 }
+                // The installer runs. It closes this Lenny and starts the new one.
+                Update::Ready if cfg!(windows) => {
+                    ("Installing the update".into(), "Lenny closes and opens again by itself.".into(), vec![])
+                }
                 Update::Ready => {
                     let restart =
                         button("restart", "Restart Lenny", true, p).on_click(|_, _, cx| background::restart(cx));
@@ -244,20 +251,18 @@ impl Lenny {
             Update::Unknown => div().into_any_element(),
             Update::Newest => txt("Up to date", 13., 500, p.live).into_any_element(),
             Update::Found(r) => txt(format!("{} is here", r.version), 13., 600, p.accent).into_any_element(),
+            Update::Ready if cfg!(windows) => txt("Installing", 13., 600, p.accent).into_any_element(),
             Update::Ready => txt("Restart Lenny", 13., 600, p.accent).into_any_element(),
-            Update::Failed(_) => txt("Did not work", 13., 500, p.danger).into_any_element(),
+            Update::Failed(_) => txt("Could not check", 13., 500, p.danger).into_any_element(),
         };
         let error = match &self.help.update {
             Update::Failed(e) => Some(txt(e.clone(), 13., 400, p.muted).mb(px(6.))),
             _ => None,
         };
         let found = matches!(self.help.update, Update::Found(_));
-        let copy = if self.help.copied { "Copied" } else { "Copy a report" };
-        let head = |text: &'static str| txt(text, 13., 500, p.muted).mt(px(14.));
-        col()
-            .child(head("Updates"))
-            .child(daily)
-            .child(line("look", assets::REFRESH, "Look for an update").child(state).on_click(cx.listener(
+        let copy = if self.help.copied { "Report copied" } else { "Copy the report" };
+        let updates = card("Updates", p)
+            .child(line("look", assets::REFRESH, "Check for updates").child(state).on_click(cx.listener(
                 |this, _, _, cx| {
                     // Asked for: a version that was put off shows again.
                     this.prefs.later.clear();
@@ -266,29 +271,63 @@ impl Lenny {
             )))
             .children(error)
             .when(found, |el| el.child(page(line("notes", assets::NEWS, "What's new"), Page::News, cx)))
-            .child(head("Something is wrong?"))
-            .child(
-                line("copy-report", if self.help.copied { assets::CHECK } else { assets::COPY }, copy)
-                    .on_click(cx.listener(|this, _, _, cx| this.copy_report(false, cx))),
-            )
+            .child(daily);
+        let help = card("Help", p)
+            .child(line("again", assets::PHONE, "How to set up Lenny").on_click(cx.listener(|this, _, _, cx| {
+                (this.settings, this.guide) = (false, Some(0));
+                cx.notify();
+            })))
             .child(
                 line("problem", assets::BUG, "Report a problem")
                     .child(icon(assets::OUT, 14., muted))
                     .on_click(cx.listener(|this, _, _, cx| this.copy_report(true, cx))),
             )
+            .child(
+                line("copy-report", if self.help.copied { assets::CHECK } else { assets::COPY }, copy)
+                    .on_click(cx.listener(|this, _, _, cx| this.copy_report(false, cx))),
+            )
             .child(txt(
-                "The report goes to the clipboard, without addresses or keys. Paste it into the form.",
+                "The report is copied. Paste it into the form. It has no addresses, names or keys.",
                 13.,
                 400,
                 p.muted,
-            ))
-            .child(head("About"))
-            .child(link("github", assets::GITHUB, "Code on GitHub", GITHUB))
-            .child(link("releases", assets::DOWNLOAD, "All versions and their notes", RELEASES))
-            .child(link("issues", assets::DONE, "Known problems and ideas", ISSUES))
+            ));
+        let about = card("About", p)
             .child(link("kofi", assets::HEART, "Support Lenny on Ko-fi", KOFI))
+            .child(link("github", assets::GITHUB, "Source code", GITHUB))
+            .child(link("releases", assets::DOWNLOAD, "All versions", RELEASES))
+            .child(link("issues", assets::DONE, "Known problems and ideas", ISSUES))
             .child(page(line("licences", assets::SCALE, "Licences"), Page::Licences, cx))
-            .child(txt(format!("Lenny {VERSION}, {}", InstallKind::here()), 12., 400, p.muted).mt(px(10.)))
+            .child(txt(format!("Lenny {VERSION}, {}", InstallKind::here()), 12., 400, p.muted).mt(px(6.)));
+        col().child(updates).child(help).child(about)
+    }
+
+    /// OBS cannot load a file from inside an AppImage: Lenny copies its plugin out.
+    pub fn obs_line(&mut self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let there = crate::obs::state()?;
+        let label = match (&self.help.obs, there) {
+            (Some(Err(_)), _) => "Lenny could not be added to OBS",
+            (Some(Ok(())), _) => "Added. Restart OBS",
+            (None, true) => "Lenny is in OBS",
+            (None, false) => "Add Lenny to OBS",
+        };
+        let el = tap(row(), "obs", label, transparent_black(), p)
+            .h(px(44.))
+            .mx(px(-10.))
+            .px(px(10.))
+            .gap(px(12.))
+            .rounded(px(12.))
+            .child(icon(if there { assets::CHECK } else { assets::VIDEO }, 18., p.muted))
+            .child(txt(label, 15., 500, p.text).flex_1())
+            .on_click(cx.listener(|this, _, _, cx| {
+                let done = crate::obs::install();
+                if let Err(e) = &done {
+                    log::error!("OBS plugin: {e}");
+                }
+                this.help.obs = Some(done);
+                cx.notify();
+            }));
+        Some(el.into_any_element())
     }
 
     /// Release notes and licences, over all.

@@ -7,9 +7,11 @@ use lenny_engine::{CameraStatus, Command, Fit, Link, Output, Set, Snapshot};
 use crate::app::Lenny;
 use crate::assets;
 use crate::background;
+use crate::cat::Cat;
 use crate::look::{Look, Motion, Palette, Theme};
-use crate::parts::{button, col, icon, paint_mark, round_button, row, segments, switch, tap, title, txt};
+use crate::parts::{button, card, col, icon, paint_mark, round_button, row, segments, switch, tap, title, txt};
 use crate::prefs::Prefs;
+use crate::puppet::Mood;
 
 const SIZES: [(u32, u32, &str); 3] = [(1280, 720, "720p"), (1920, 1080, "1080p"), (3840, 2160, "4K")];
 const DOWNLOAD: &str = "https://github.com/spizganed/Lenny/releases/latest";
@@ -99,7 +101,7 @@ impl Lenny {
             Link::Live(live) => {
                 let on = live.state.lock_turn;
                 let at = self.springs.to("lock", if on { 1. } else { 0. }, Motion::TOUCH, window);
-                Some(switch("lock", "Lock rotation", on, at, p).mx(px(-10.)).on_click(
+                Some(switch("lock", "Hold rotation when the phone turns", on, at, p).mx(px(-10.)).on_click(
                     cx.listener(move |this, _, _, cx| this.set(Set { lock_turn: Some(!on), ..Default::default() }, cx)),
                 ))
             }
@@ -114,7 +116,7 @@ impl Lenny {
             }))
         };
         let stay = background::has_tray()
-            .then(|| toggle("stay", "Stay in the tray when closed", self.prefs.stay, |p| p.stay = !p.stay));
+            .then(|| toggle("stay", "Keep running when closed", self.prefs.stay, |p| p.stay = !p.stay));
         let autostart = toggle("autostart", "Start with the computer", self.prefs.autostart, |p| {
             p.autostart = !p.autostart;
             if let Err(e) = background::autostart(p.autostart) {
@@ -122,9 +124,11 @@ impl Lenny {
                 p.autostart = !p.autostart;
             }
         });
-        let updates = toggle("updates", "Look for updates each day", self.prefs.updates, |p| p.updates = !p.updates);
+        let cat = toggle("the-cat", "The cat", self.prefs.cat, |p| p.cat = !p.cat);
+        let updates = toggle("updates", "Check every day", self.prefs.updates, |p| p.updates = !p.updates);
         let help = self.help_part(updates.into_any_element(), p, cx);
-        let head = |text: &'static str| txt(text, 13., 500, p.muted);
+        let obs = self.obs_line(p, cx);
+        let small = |text: &'static str| txt(text, 13., 500, p.muted);
         let known = snap.known.iter().enumerate().map(|(i, k)| {
             let id = k.id.clone();
             row()
@@ -141,9 +145,19 @@ impl Lenny {
                         .on_click(cx.listener(move |this, _, _, _| this.engine.send(Command::Forget(id.clone())))),
                 )
         });
+        let look = card("Look", p).child(small("Theme").mt(px(10.))).child(theme).child(cat);
+        let camera = card("Camera in other apps", p)
+            .child(small("Size").mt(px(10.)))
+            .child(sizes)
+            .child(rate)
+            .child(small("When the shape is different"))
+            .child(shape)
+            .children(lock);
+        let computer = card("On this computer", p).child(autostart).children(stay).children(obs);
+        let phones = (!snap.known.is_empty()).then(|| card("Phones", p).children(known));
         // Not the scrolling box itself: that one would squeeze its rows instead of scrolling.
         let all = col()
-            .child(row().justify_between().mb(px(14.)).child(title("Settings", 21., p.text)).child(
+            .child(row().justify_between().child(title("Settings", 21., p.text)).child(
                 round_button("close", assets::CLOSE, "Close", 36., false, transparent_black(), p).mr(px(-8.)).on_click(
                     cx.listener(|this, _, _, cx| {
                         this.settings = false;
@@ -151,31 +165,10 @@ impl Lenny {
                     }),
                 ),
             ))
-            .child(head("Theme"))
-            .child(theme)
-            .child(head("Camera size for other apps"))
-            .child(sizes)
-            .child(rate)
-            .child(head("When the shape is different"))
-            .child(shape)
-            .children(lock)
-            .children(stay)
-            .child(autostart)
-            .when(!snap.known.is_empty(), |el| el.child(head("Phones").mt(px(8.))))
-            .children(known)
-            .child(
-                tap(row(), "again", "Show the guide again", transparent_black(), p)
-                    .h(px(44.))
-                    .mt(px(8.))
-                    .mx(px(-10.))
-                    .px(px(10.))
-                    .rounded(px(12.))
-                    .child(txt("Show the guide again", 15., 500, p.accent))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        (this.settings, this.guide) = (false, Some(0));
-                        cx.notify();
-                    })),
-            )
+            .child(look)
+            .child(camera)
+            .child(computer)
+            .children(phones)
             .child(help);
         let sheet = div()
             .id("settings-sheet")
@@ -190,7 +183,7 @@ impl Lenny {
             .py(px(18.))
             .overflow_y_scroll()
             .occlude()
-            .bg(p.panel)
+            .bg(p.page)
             .border_l_1()
             .border_color(p.border)
             .child(all);
@@ -229,6 +222,13 @@ impl Lenny {
         let ink = *p;
         let h = f32::from(window.viewport_size().height);
         let room = (h - 390.).clamp(90., 320.);
+        // In the frame, in place of the lens. The phone of the second page is narrow.
+        let cat = self.prefs.cat;
+        let pixel = (room / 90.).floor().clamp(1., 3.) - if page == 1 && room > 180. { 1. } else { 0. };
+        if cat {
+            self.cat.update(cx, |c, _| c.be(if page == 1 { Mood::Film } else { Mood::Home }, pixel));
+        }
+        let up = room * 0.06 * (1. - at.abs()).clamp(0., 1.);
         let art = canvas(
             |_, _, _| (),
             move |b, _, window, _| {
@@ -240,7 +240,14 @@ impl Lenny {
                 let c = b.center();
                 let up = s * 0.06 * pc;
                 let frame = Bounds::new(point(c.x - px(w / 2.), c.y - px(h / 2. + up)), size(px(w), px(h)));
-                paint_mark(frame, 1. - 0.45 * pc - 0.45 * phone, u, ink.text, ink.accent, window);
+                paint_mark(
+                    frame,
+                    if cat { 0. } else { 1. - 0.45 * pc - 0.45 * phone },
+                    u,
+                    ink.text,
+                    ink.accent,
+                    window,
+                );
                 if pc > 0.01 {
                     let half = s * 0.18 * pc;
                     let foot = Bounds::new(
@@ -312,7 +319,17 @@ impl Lenny {
             .bg(p.page)
             .opacity(shown.clamp(0., 1.))
             .occlude()
-            .child(art)
+            .child(div().relative().w_full().child(art).when(cat, |el| {
+                let (w, h) = Cat::room(pixel);
+                let shift = w / 2. - Cat::middle(pixel);
+                el.child(
+                    row()
+                        .absolute()
+                        .inset_0()
+                        .justify_center()
+                        .child(div().ml(px(shift)).mb(px(h * 0.08 + 2. * up)).child(self.cat.clone())),
+                )
+            }))
             .child(title(head, 27., p.text).mt(px(20.)).px(px(20.)).text_center())
             .child(txt(body, 16., 400, p.muted).mt(px(6.)).px(px(20.)).max_w(px(460.)).min_h(px(48.)).text_center())
             .child(extra)

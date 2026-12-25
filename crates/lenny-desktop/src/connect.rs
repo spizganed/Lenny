@@ -10,8 +10,10 @@ use lenny_engine::{CameraStatus, Command, Link, Snapshot, Usb};
 
 use crate::app::Lenny;
 use crate::assets;
+use crate::cat::Cat;
 use crate::look::{Motion, Palette, white};
 use crate::parts::{button, col, icon, paint_mark, row, spinner, title, txt};
+use crate::puppet::Mood;
 
 fn qr(uri: &str, side: f32) -> AnyElement {
     let Ok(code) = qrcode::QrCode::new(uri) else {
@@ -61,7 +63,9 @@ impl Lenny {
     ) -> AnyElement {
         let calm = (1. - grow * 1.6).clamp(0., 1.);
         // The code shrinks before the words go.
-        let side = (h - 250.).min(w - 90.).clamp(120., 300.);
+        // The cat sits on it. The guide has it for itself.
+        let cat = self.prefs.cat && self.guide.is_none() && grow < 0.001 && h > 420.;
+        let side = (h - if cat { 330. } else { 250. }).min(w - 90.).clamp(120., 300.);
         let words = h > 330.;
         let ink = *p;
         let g = grow.clamp(0., 1.2);
@@ -103,6 +107,17 @@ impl Lenny {
             .child(div().opacity(if wait { 0.12 } else { 1. }).child(qr(&snap.pair_uri, side - 28.)))
             .when(wait, |el| {
                 el.child(row().absolute().inset_0().justify_center().child(spinner(36., crate::look::cobalt())))
+            })
+            .when(cat, |el| {
+                let mood = match &snap.link {
+                    Link::Lost { .. } if self.was_usb => Mood::LostCable,
+                    Link::Lost { .. } => Mood::LostWifi,
+                    _ => Mood::Home,
+                };
+                self.cat.update(cx, |c, _| c.be(mood, 2.));
+                el.child(
+                    div().absolute().bottom(px(side)).left(px(side / 2. - Cat::middle(2.))).child(self.cat.clone()),
+                )
             });
         let page =
             col().absolute().inset_0().items_center().justify_center().opacity(calm).child(code).when(words, |el| {

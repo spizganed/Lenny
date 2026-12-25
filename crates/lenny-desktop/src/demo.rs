@@ -78,6 +78,8 @@ fn live(portrait: bool) -> Live {
             mirror: false,
             rotate: 0,
             lock_turn: false,
+            paused: false,
+            cat: true,
         },
         status: Status::Live,
         phone: Some(Phone { battery: 81, charging: false, thermal: 0 }),
@@ -241,6 +243,7 @@ impl Engine for Demo {
                 st.controls.extend(set.controls);
                 st.mirror = set.mirror.unwrap_or(st.mirror);
                 st.lock_turn = set.lock_turn.unwrap_or(st.lock_turn);
+                st.paused = set.paused.unwrap_or(st.paused);
                 if let Some(r) = set.rotate {
                     if (r / 90) % 2 != (st.rotate / 90) % 2 {
                         l.size = (l.size.1, l.size.0);

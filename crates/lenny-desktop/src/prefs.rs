@@ -14,6 +14,8 @@ pub struct Prefs {
     pub guided: bool,
     /// Closing the window leaves Lenny in the tray.
     pub stay: bool,
+    /// The cat in the window. The one in the calls belongs to the phone.
+    pub cat: bool,
     /// Start with the computer.
     pub autostart: bool,
     /// Look for updates once a day.
@@ -30,6 +32,7 @@ impl Default for Prefs {
             theme: Theme::default(),
             guided: false,
             stay: true,
+            cat: true,
             autostart: false,
             updates: true,
             looked: 0,

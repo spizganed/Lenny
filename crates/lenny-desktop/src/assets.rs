@@ -24,6 +24,7 @@ icons! {
     BATTERY = "battery-medium", CHARGING = "battery-charging",
     BUG = "bug", DOWNLOAD = "download", SCALE = "scale", OUT = "external-link", REFRESH = "refresh-cw",
     NEWS = "sparkles", COPY = "copy", CHECK = "check", GITHUB = "github", DONE = "circle-check", HEART = "heart",
+    PAUSE = "pause", PLAY = "play",
 }
 
 pub struct Assets;
