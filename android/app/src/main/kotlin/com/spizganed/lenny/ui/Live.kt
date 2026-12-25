@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.spizganed.lenny.App
+import com.spizganed.lenny.Computer
 import com.spizganed.lenny.Controls
 import com.spizganed.lenny.Health
 import com.spizganed.lenny.Link
@@ -152,7 +154,7 @@ private fun tools(app: App, side: Side): List<Tool> = buildList {
 }
 
 @Composable
-fun BoxScope.LiveControls(app: App, live: Boolean, sideways: Boolean, safe: PaddingValues, dark: () -> Unit) {
+fun BoxScope.LiveControls(app: App, live: Boolean, sideways: Boolean, safe: PaddingValues, finger: () -> Offset?, dark: () -> Unit) {
     val side = app.camera.side ?: return
     val pc = (app.link as? Link.Live)?.to
     var name by remember { mutableStateOf("") }
@@ -190,6 +192,12 @@ fun BoxScope.LiveControls(app: App, live: Boolean, sideways: Boolean, safe: Padd
             Hint(app)
             Note(app)
             AllAuto(app)
+            if (app.cat && !sideways) {
+                // It sits on the lenses. The canvas has more room at the right, for the tail.
+                val lost = (app.link as? Link.Live)?.takeIf { it.lost }
+                val mood = if (lost == null) Mood.Film else if (lost.to.hosts.first() == Computer.LOOPBACK) Mood.LostCable else Mood.LostWifi
+                Cat(finger, joy = lost == null, Modifier.offset(9.dp, 12.dp), 1.5.dp, awake = !app.dark, mood = mood, tired = app.tired)
+            }
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 val fill = LocalPalette.current.panel
                 if (side.torch) {

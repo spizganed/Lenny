@@ -81,6 +81,10 @@ fun SettingsPage(app: App, close: () -> Unit, guide: () -> Unit, open: (Page) ->
     Card("Look") {
         Choice(R.drawable.ic_sun, "Theme", null, Theme.entries, app.theme, Theme::label) { app.theme = it }
         Toggle(R.drawable.ic_grid_3x3, "Grid", "Lines to line up the shot. Only you see them", app.grid) { app.grid = it }
+        Toggle(R.drawable.ic_heart, "The cat", "It keeps you company", app.cat) { app.cat = it }
+    }
+    Card("Connection") {
+        Toggle(R.drawable.ic_zap, "Connect by itself", "Goes live on your last PC when you open Lenny", app.auto) { app.auto = it }
     }
     Card("Video on your PC") {
         Choice(R.drawable.ic_sparkles, "Quality", app.quality.about, Quality.entries, app.quality, Quality::label) { app.quality = it }
@@ -89,6 +93,7 @@ fun SettingsPage(app: App, close: () -> Unit, guide: () -> Unit, open: (Page) ->
         Toggle(R.drawable.ic_rotate_ccw, "Hold rotation", "The video stays as it is when you turn the phone", app.lockTurn) { app.lockTurn = it }
     }
     Card("While live") {
+        Toggle(R.drawable.ic_focus, "Volume buttons zoom", "Louder is closer. Hold to glide", app.volumeZoom) { app.volumeZoom = it }
         Toggle(R.drawable.ic_activity, "Stats", "Speed, frames and resolution on the camera view", app.stats) { app.stats = it }
         Toggle(R.drawable.ic_moon, "Dim the screen", "Goes black after a minute. The camera stays on", app.idleDark) { app.idleDark = it }
     }

@@ -176,7 +176,7 @@ fun Screen(app: App, allowed: Boolean, askCamera: () -> Unit) {
                     },
             ) { ConnectPanel(app, allowed || scene, askCamera, open) }
             // It sits on the panel, in front of the picture.
-            if (!sideways) Box(
+            if (!sideways && app.cat) Box(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .widthIn(max = 520.dp)
@@ -186,12 +186,12 @@ fun Screen(app: App, allowed: Boolean, askCamera: () -> Unit) {
                         alpha = calm * calm
                         translationY = panelSize.height * 0.6f * g
                     },
-            ) { Cat({ finger }, joy = app.computers.isNotEmpty() || app.link !is Link.Off, awake = pages.isEmpty() && !app.guide) }
+            ) { Cat({ finger }, joy = app.computers.isNotEmpty() || app.link !is Link.Off, awake = pages.isEmpty() && !app.guide, tired = app.tired) }
         }
 
         // Live.
         CompositionLocalProvider(LocalPalette provides OnStage) {
-            LiveControls(app, live, sideways, safe) { app.dark(true) }
+            LiveControls(app, live, sideways, safe, { finger }) { app.dark(true) }
         }
         Blackout(dark, app) { app.dark(false) }
         Sheet(pages.lastOrNull(), { pages = emptyList() }) { page ->
@@ -265,6 +265,7 @@ private fun Blackout(on: Boolean, app: App, wake: () -> Unit) {
                 Arrangement.spacedBy(6.dp),
                 Alignment.CenterHorizontally,
             ) {
+                if (app.cat) Cat({ null }, joy = false, awake = note, mood = Mood.Sleep)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     LiveDot(false)
                     Txt("Still live on ${(app.link as? Link.Live)?.to?.name.orEmpty()}", Type.label, color = Color(0xFFD5DAE2))

@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -54,6 +55,20 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         if (packageName.endsWith(".dev") && intent.getBooleanExtra("scene", false)) app.scene()
     }
+
+    /** Up and down zoom while live. One press is a small step, holding it glides. */
+    override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
+        val side = app.camera.side
+        if (!zooms(code) || side == null) return super.onKeyDown(code, event)
+        val step = if (event.repeatCount == 0) 1.1f else 1.04f
+        app.control { copy(zoom = (if (code == KeyEvent.KEYCODE_VOLUME_UP) zoom * step else zoom / step).coerceIn(side.zoom)) }
+        return true
+    }
+
+    override fun onKeyUp(code: Int, event: KeyEvent) = zooms(code) || super.onKeyUp(code, event)
+
+    private fun zooms(code: Int) =
+        app.volumeZoom && app.link is Link.Live && (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN)
 
     // Also after a change in Android's settings.
     override fun onResume() {

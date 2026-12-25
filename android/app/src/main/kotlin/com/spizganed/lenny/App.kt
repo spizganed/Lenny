@@ -1,13 +1,16 @@
 package com.spizganed.lenny
 
+import android.Manifest
 import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.OrientationEventListener
 import androidx.compose.runtime.getValue
@@ -109,6 +112,30 @@ class App(private val context: Context) {
             statsState = v
             prefs.edit { putBoolean("stats", v) }
         }
+    private var catState by mutableStateOf(prefs.getBoolean("cat", true))
+    /** The cat on the screens. */
+    var cat
+        get() = catState
+        set(v) {
+            catState = v
+            prefs.edit { putBoolean("cat", v) }
+        }
+    private var volumeState by mutableStateOf(prefs.getBoolean("volume", true))
+    /** The volume buttons zoom while live. */
+    var volumeZoom
+        get() = volumeState
+        set(v) {
+            volumeState = v
+            prefs.edit { putBoolean("volume", v) }
+        }
+    private var autoState by mutableStateOf(prefs.getBoolean("auto", false))
+    /** Connect to the last computer when the app opens. */
+    var auto
+        get() = autoState
+        set(v) {
+            autoState = v
+            prefs.edit { putBoolean("auto", v) }
+        }
     private var idleState by mutableStateOf(prefs.getBoolean("idle", true))
     /** Go dark by itself after a minute without a touch while live. */
     var idleDark
@@ -168,6 +195,10 @@ class App(private val context: Context) {
             prefs.edit { putBoolean("hinted", !v) }
         }
 
+    /** The battery is low, and nothing charges it. */
+    var tired by mutableStateOf(false)
+        private set
+
     init {
         stream.pick(quality)
         context.getSystemService(PowerManager::class.java).addThermalStatusListener {
@@ -178,6 +209,7 @@ class App(private val context: Context) {
             override fun onReceive(c: Context, i: Intent) {
                 val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, 0) * 100 / i.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
                 phone = phone.copy(battery = level, charging = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0)
+                tired = level <= 15 && !phone.charging
             }
         }, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
     }
@@ -203,10 +235,17 @@ class App(private val context: Context) {
         tell()
     }
 
+    /** The next computer that is found and was the last one gets the picture. Once each time the app opens. */
+    private var opened = true
+    private var left = 0L
+
     /** The screen of the app is there. */
     var visible = false
         set(v) {
             field = v
+            // A short look at another app is not a new start: the user may have disconnected on purpose.
+            val now = SystemClock.elapsedRealtime()
+            if (!v) left = now else if (now - left > 60_000) opened = true
             if (!v) scanning = false
             show()
             look()
@@ -318,6 +357,9 @@ class App(private val context: Context) {
             }
             seen.values.removeAll { now - it.second > 7000 }
             computers = seen.values.map { it.first }
+            val last = known().lastOrNull()
+            val ready = auto && opened && link == Link.Off && !guide && !scanning && (scene || context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+            if (ready && last != null) computers.find { it.same(last) }?.let(::connect)
             delay(1500)
         }
     }
@@ -347,6 +389,7 @@ class App(private val context: Context) {
     }
 
     fun connect(to: Computer) {
+        opened = false
         disconnect()
         scan(false)
         problem = null

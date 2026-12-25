@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import java.time.LocalDate
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -73,10 +74,73 @@ private val ART = arrayOf(
     "......KKKKKKKKKKKKKKKKKK..",
 )
 private const val HEAD = 19
+/** From row 18 on: both paws hold a phone. */
+private val FILM = arrayOf(
+    ".........KKKKKK...........",
+    "......KDKGGGGGGKDDDK......",
+    "......KBKMMKMMMKDDBK......",
+    ".....KBBKMK3KMMKBBBBK.....",
+    ".....KBBKMMKMMMKBBBBBK....",
+    "....KBBKKMMMMMKKKBDBBBK...",
+    "....KBKBMKMMMKMBBKBBBBBK..",
+    "....KBBBBKMMMKBBBBBBBBBBK.",
+    "....KBBBDKMMMKDBBBBKBDBBBK",
+    ".....KKKKMMMMMKKKKKDDBBBBK",
+    ".......KKMMMMMMKDDDDBBBBBK",
+    ".......KDKKKKKKDDDDDBBBBBK",
+    ".......KBDDDDDDDDDDDBBBBBK",
+    ".......KBBDDDDDDDDDDDBBBBK",
+    "......KBMBDDDDDDDDBBBBBBBK",
+    "......KBBDDDDDDDDDBDBBBBK.",
+    "......KKKKKKKKKKKKKKKKKK..",
+)
+/** Asleep, a ball on the floor. */
+private val SLEEP = arrayOf(
+    "...................KK......................",
+    "..................KBK......................",
+    ".................KBDGK.....................",
+    "................KBDGGK.....................",
+    "...............KBBDGGK.....................",
+    "KKKK.......KKKKBBDGGGK.....................",
+    "KBBBKKK.KKKBBBBBBDBGGK....KKKKKKK..........",
+    "KGGDBBBKBBBBBBBBBBBDGK.KKKBBBBBBBKKK.......",
+    "KGGGDBBBBBBBBBBBBBBBBKKBBBBBBBBBBBBBK......",
+    ".KGGGDBBBBBBBBBBBBBBBBKBBBBBBBBBBBBBBK.....",
+    ".KGGGDBBBBBBBBBBBBBBBBKBBBBBBBBBBBBBBBK....",
+    ".KMGDBBBBBBBBBBBBBBBBBBKBBBBBBBBBBBBBBBK...",
+    "..KGBBBBBBBBBBBBBBBBBBBKBBBBBBBDDDBBBBBBK..",
+    "...KBBBBBBBBBBBBBBBKBBBKMMBBBBDBBBBBBBBBK..",
+    "...KBBBBBBBBBBBBKKKBBBMMBBBBBDBBBBBBBBBBBK.",
+    "...KBBBBBBBDBBBBBBBBBMDKBBBBDBBBBBBBBBBBBK.",
+    "...KBBBKKKKBBBBBBBBBBMMMMBBBDBBBBBBBBBBBBBK",
+    "...KBBBBBBBBBGGBBBBBBDKBBMBDDBBBBBBBBBBBBBK",
+    ".MMMMMMBBBBBBBDBBDBBDKDBBBBDDBBBBBBBBBBKBBK",
+    "....KBMMBBBDBBDDDBBDKDDBBBDDDBBBBBBBBBDKBBK",
+    "....MMKDBBBBDDBBBKKKBBBBBBDDDKBBBBBBBDKBBDK",
+    "...M..KKKKKBBBKKKBBBBBBBBDKKKKKDBBBBKKBBBK.",
+    "..M..KDBBBBKKKBBBBBBBKKKDDKBBBBBBBKKBBBBDK.",
+    ".....KBBBBBBKBBBBBBBKBBBKKKKKKKKKKBBBBBDK..",
+    "......KBDBDBKBDBDBKKKBBBBBBBBBBBBBBBBDDK...",
+    ".......KKKKK.KKKKK..KDBBBBBBBBBBBBDDDKK....",
+    ".....................KKKDDDDDDDDDDKKK......",
+    "........................KKKKKKKKKK.........",
+)
+/** The left ear hangs. It takes the place of the first rows, one column further left. */
+private val EAR = arrayOf("", "", "", "...KKKKK", "..KBBBBBKK", ".KBBBBBBBB", "KBBDDDBBBB", "KKKGGDBBBB", "..KBGBBBBB")
+/** A digit is the step in which that part lights up. */
+private val WIFI = arrayOf("..3333333..", ".3.......3.", "3..22222..3", "..2.....2..", "....111....", "...1...1...", ".....0.....")
+private val EMPTY = arrayOf("000000000.", "0.......00", "0.1.....00", "0.......00", "000000000.")
+private val PLUG = arrayOf("..KKKKKK......", "..KGGGGKKKKKK.", "KKKGGGGKWLLWK.", "GGGGGGGKWWWWK.", "KKKGGGGKWLLWK.", "..KGGGGKKKKKK.", "..KKKKKK......")
+private val ZED = arrayOf("LLLL", "..L.", ".L..", "LLLL")
+private val HAT = arrayOf("....RRR....", "..RRRRRRWW.", ".RRRRRRRWW.", ".RRRRRRR...", "WWWWWWWWW..")
+
+enum class Mood { Home, Film, LostWifi, LostCable, Sleep }
+
 private val COLOURS = IntArray(128).also { all ->
     mapOf(
         'K' to 0xFF000000, 'D' to 0xFF141518, 'B' to 0xFF272729, 'M' to 0xFF363639, 'G' to 0xFF4C4C4F, 'W' to 0xFFFFFFFF,
         '1' to 0xFF185CAA, '2' to 0xFF2284E2, '3' to 0xFF3A98E8, '4' to 0xFF56C8F5, 'P' to 0xFF96606C,
+        'L' to 0xFF8E95A2, 'O' to 0xFFF59E0B, 'R' to 0xFFD23A3A,
     ).forEach { (c, argb) -> all[c.code] = argb.toInt() }
 }
 
@@ -104,9 +168,27 @@ private class Puppet {
     private var nextBlink = 2.5f
     private var waved = -10f
     private var hopped = -10f
+    private var played = -10f
+    private var tapped = -10f
+    private var taps = 0
+    var mood = Mood.Home
+    /** The battery of the phone is low. */
+    var tired = false
+    private val hat = LocalDate.now().monthValue == 12
 
     fun wave() {
-        if (t - waved > WAVE) waved = t
+        if (mood == Mood.Home && t - waved > WAVE && t - played > PLAY) waved = t
+    }
+
+    /** Ten quick taps bring the ball. */
+    fun tap() {
+        taps = if (t - tapped < 0.8f) taps + 1 else 1
+        tapped = t
+        if (mood != Mood.Home) hop() else if (taps < 10) wave() else {
+            taps = 0
+            waved = -10f
+            played = t
+        }
     }
 
     fun hop() {
@@ -124,8 +206,9 @@ private class Puppet {
         }
         if (t > nextBlink + BLINK) nextBlink = t + 1.5f + Random.nextFloat() * 4
         val follow = 1 - exp(-dt * 12)
-        lookX += ((look?.x ?: idleX) - lookX) * follow
-        lookY += ((look?.y ?: idleY) - lookY) * follow
+        val playing = t - played < PLAY
+        lookX += ((if (playing) -1f else look?.x ?: idleX) - lookX) * follow
+        lookY += ((if (playing) 1f else look?.y ?: idleY) - lookY) * follow
         draw()
         if (cells.contentEquals(shown)) return false
         bitmap.setPixels(cells, 0, W, 0, 0, W, H)
@@ -135,9 +218,15 @@ private class Puppet {
 
     private fun draw() {
         cells.fill(0)
-        val w = t - waved
+        if (mood == Mood.Sleep) return sleep()
+        val lost = mood == Mood.LostWifi || mood == Mood.LostCable
+        val film = mood == Mood.Film
+        val play = t - played
+        val playing = play < PLAY
+        val w = if (mood == Mood.Home) t - waved else 10f
         val h = t - hopped
-        val lift = ease(w, 0.1f, 0.5f) * (1 - ease(w, 2.3f, 2.7f))
+        val lift = if (playing) 0.75f * ease(play, 0.2f, 0.5f) * (1 - ease(play, PLAY - 0.6f, PLAY - 0.2f))
+        else ease(w, 0.1f, 0.5f) * (1 - ease(w, 2.3f, 2.7f))
         val happy = w in 0.22f..2.5f || h in 0.05f..1.1f
         val up = if (h in 0f..0.5f) (5 * sin(PI * h / 0.5)).roundToInt() else 0
         val breath = 0.5f - 0.5f * cos(PI.toFloat() * t)
@@ -145,34 +234,101 @@ private class Puppet {
         val turn = lookX.roundToInt()
 
         // The tip of the tail is late.
-        val sway = sway(t)
-        val tip = sway(t - 0.22f)
+        val calm = if (lost) 0.3f else 1f
+        val sway = sway(t) * calm
+        val tip = sway(t - 0.22f) * calm
         limb(
             25f, 30f, 38f + 2 * minOf(sway, 0f), 30f + abs(sway), if (tip > 0) 38 + 5 * tip else 38 + 7 * tip, 20 + 3 * maxOf(tip, 0f),
             1.5f, 1.5f, 'M', 0.42f, up,
         )
-        for (y in HEAD until ART.size) for (x in ART[y].indices) {
+        if (!film) for (y in HEAD until ART.size) for (x in ART[y].indices) {
             // The place of the paw that is up.
             val c = if (lift > 0.02f && y in 27..32 && x in 7..9) 'D' else ART[y][x]
             put(x, y - up, c)
         }
-        for (y in 0 until HEAD) for (x in ART[y].indices) put(x + turn, y + nod - up, ART[y][x])
-        eyes(turn, nod - up, happy)
-        if (happy) for (x in 11..13) put(x + turn, 16 + nod - up, 'P')
+        val dy = nod - up
+        if (film) stamp(FILM, 0, 18 - up)
+        for (y in 0 until HEAD) for (x in ART[y].indices) if (!lost || y >= EAR.size || x > 8) put(x + turn, y + dy, ART[y][x])
+        if (film) stamp(FILM, 0, 18 - up)
+        eyes(turn, dy, happy)
+        if (happy) for (x in 11..13) put(x + turn, 16 + dy, 'P')
+        if (lost) {
+            stamp(EAR, turn - 1, dy)
+            for (y in 15..16) for (x in 9..15) put(x + turn, y + dy, if (y == 15 && x in 11..13 || y == 16 && (x == 10 || x == 14)) 'D' else 'B')
+        } else if (hat) hat(7 + turn, dy - 1)
+        when {
+            mood == Mood.LostWifi -> sign(WIFI, 30, 0.35f, 5)
+            mood == Mood.LostCable -> {
+                val pull = if (t % 2 < 0.25f) 1 else 0
+                stamp(PLUG, pull - 13, 28)
+                if (pull == 1) for (y in listOf(28, 31, 34)) put(if (y == 31) 4 else 3, y, 'O')
+            }
+            tired -> sign(EMPTY, 30, 0.6f, 2)
+        }
         if (lift > 0.02f) {
             val on = ease(w, 0.4f, 0.6f) * (1 - ease(w, 2.1f, 2.3f))
-            val swing = 22 + 24 * on * sin(2 * PI.toFloat() * (w - 0.55f) / 0.52f)
+            // It hits the ball each time that comes near.
+            val swing = if (playing) -45 + 25 * cos(2 * PI.toFloat() * play) else 22 + 24 * on * sin(2 * PI.toFloat() * (w - 0.55f) / 0.52f)
             val a = Math.toRadians((-82 + (82 + swing) * lift).toDouble())
             val x = 8.5f - (8 + 4 * lift) * cos(a).toFloat()
             val y = 23.5f - (8 + 4 * lift) * sin(a).toFloat()
             limb(8.5f, 23.5f, (8.5f + x) / 2 - 1.5f * lift, (23.5f + y) / 2 + 2.2f * lift, x, y, 1.7f, 2.1f, if (lift > 0.6f) 'G' else 'M', 0f, up)
         }
+        if (playing) ball(play)
+    }
+
+    private fun ball(play: Float) {
+        // In from the left, some hits, and off again.
+        val away = 14 * (1 - ease(play, 0f, 0.6f)) + 14 * ease(play, PLAY - 0.6f, PLAY)
+        val x = -4 - 5 * abs(sin(PI.toFloat() * play)) - away
+        val y = 31 - 5 * abs(sin(2 * PI.toFloat() * play))
+        for (edge in listOf(true, false)) for (i in -4..4) for (j in -4..4) {
+            val d = i * i + j * j
+            val r = if (edge) 13 else 7
+            // The thread turns with it.
+            val thread = abs(i * cos(x / 3) + j * sin(x / 3)) < 0.6f
+            if (d <= r) put(x.roundToInt() + i, y.roundToInt() + j, if (edge) 'K' else if (thread) '4' else '2')
+        }
+    }
+
+    private fun sleep() {
+        // The upper half sinks and rises.
+        val low = if (sin(PI.toFloat() * t / 2) > 0) 1 else 0
+        val y0 = ART.size - SLEEP.size
+        for (y in 13 until SLEEP.size) for (x in SLEEP[y].indices) put(x - 2, y0 + y, SLEEP[y][x])
+        for (y in 0 until 13) for (x in SLEEP[y].indices) put(x - 2, y0 + y + low, SLEEP[y][x])
+        for (i in 0..1) {
+            val s = (t / 4 + i / 2f) % 1
+            if (s < 0.85f) stamp(ZED, 20 + (3 * sin(6 * s)).roundToInt() + (6 * s).roundToInt(), 6 - (12 * s).roundToInt())
+        }
+    }
+
+    private fun hat(x0: Int, y0: Int) {
+        for (edge in listOf(true, false)) for (y in HAT.indices) for (x in HAT[y].indices) {
+            val c = HAT[y][x]
+            if (c == '.') continue
+            if (!edge) put(x0 + x, y0 + y, c) else {
+                put(x0 + x - 1, y0 + y, 'K')
+                put(x0 + x + 1, y0 + y, 'K')
+                put(x0 + x, y0 + y - 1, 'K')
+            }
+        }
+    }
+
+    private fun stamp(art: Array<String>, x0: Int, y0: Int) {
+        for (y in art.indices) for (x in art[y].indices) put(x0 + x, y0 + y, art[y][x])
+    }
+
+    /** Beside the ear, lights up step by step. */
+    private fun sign(art: Array<String>, x0: Int, each: Float, steps: Int) {
+        val now = (t / each).toInt() % steps
+        for (y in art.indices) for (x in art[y].indices) if (art[y][x] != '.') put(x0 + x, y - 6, if (art[y][x].digitToInt() <= now) 'O' else 'M')
     }
 
     private fun sway(t: Float) = sin(PI.toFloat() / 2 * t) * (0.75f + 0.25f * sin(0.7f * t))
 
     private fun eyes(dx: Int, dy: Int, happy: Boolean) {
-        val shut = (1 - abs((t - nextBlink) / (BLINK / 2) - 1)).coerceIn(0f, 1f)
+        val shut = (1 - abs((t - nextBlink) / (BLINK / 2) - 1)).coerceIn(if (tired) 0.4f else 0f, 1f)
         for (right in listOf(false, true)) {
             val x0 = (if (right) 15 else 5) + dx
             val y0 = 9 + dy
@@ -232,6 +388,7 @@ private class Puppet {
 
     private companion object {
         const val WAVE = 2.8f
+        const val PLAY = 6f
         const val BLINK = 0.24f
         const val STEPS = 32
     }
@@ -243,8 +400,10 @@ private class Puppet {
  * Not [awake]: it holds still, because something covers it.
  */
 @Composable
-fun Cat(finger: () -> Offset?, joy: Boolean, modifier: Modifier = Modifier, pixel: Dp = 2.dp, awake: Boolean = true) {
+fun Cat(finger: () -> Offset?, joy: Boolean, modifier: Modifier = Modifier, pixel: Dp = 2.dp, awake: Boolean = true, mood: Mood = Mood.Home, tired: Boolean = false) {
     val puppet = remember { Puppet() }
+    puppet.mood = mood
+    puppet.tired = tired
     var frame by remember { mutableLongStateOf(0L) }
     var face by remember { mutableStateOf(Offset.Zero) }
     // So far away the eyes are all the way to the side.
@@ -269,7 +428,7 @@ fun Cat(finger: () -> Offset?, joy: Boolean, modifier: Modifier = Modifier, pixe
     Canvas(
         modifier
             .semantics { contentDescription = "The cat of Lenny" }
-            .tap("Wave", depth = 1f) { puppet.wave() }
+            .tap("Wave", depth = 1f) { puppet.tap() }
             .size(pixel * W, pixel * H)
             .onGloballyPositioned {
                 val box = it.boundsInRoot()
