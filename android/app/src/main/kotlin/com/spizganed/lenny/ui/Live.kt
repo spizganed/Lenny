@@ -51,6 +51,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
@@ -67,6 +70,7 @@ import com.spizganed.lenny.Link
 import com.spizganed.lenny.Quality
 import com.spizganed.lenny.R
 import com.spizganed.lenny.Side
+import com.spizganed.lenny.Stream
 import com.spizganed.lenny.WHITES
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -161,16 +165,15 @@ fun BoxScope.LiveControls(app: App, live: Boolean, sideways: Boolean, safe: Padd
         enter = slideInVertically(spring(0.82f, 300f)) { -it } + fadeIn(tween(200, 120)),
         exit = slideOutVertically(spring(1f, 700f)) { -it } + fadeOut(tween(120)),
     ) {
-        Row(
-            Modifier.fillMaxWidth().padding(safe).padding(12.dp),
-            Arrangement.SpaceBetween,
-            Alignment.Top,
-        ) {
-            Box(Modifier.weight(1f).padding(end = 8.dp)) { Status(app, name) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                RoundButton(R.drawable.ic_moon, "Go dark, stay live", fill = LocalPalette.current.panel, onClick = dark)
-                End { app.disconnect() }
+        Column(Modifier.fillMaxWidth().padding(safe).padding(12.dp), Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Top) {
+                Box(Modifier.weight(1f).padding(end = 8.dp)) { Status(app, name) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RoundButton(R.drawable.ic_moon, "Go dark, stay live", fill = LocalPalette.current.panel, onClick = dark)
+                    End { app.disconnect() }
+                }
             }
+            if (app.stats) Stats(app)
         }
     }
 
@@ -249,11 +252,46 @@ private fun Status(app: App, name: String) {
                 }
                 Txt(app.stream.quality?.about ?: "Picked on the computer", Type.small, Modifier.padding(start = 4.dp, bottom = 6.dp), p.muted)
                 val mode = app.stream.mode
-                for ((k, v) in listOf("Picture" to "${mode.w} × ${mode.h}, ${mode.fps} fps", "Data" to "${(app.stream.kbps / 1000f).roundToInt()} Mbit/s")) {
+                for ((k, v) in listOf("Picture" to "${mode.w} × ${mode.h}, ${mode.fps} fps", "Limit" to "${(app.stream.kbps / 1000f).roundToInt()} Mbit/s", "Lost" to "${app.stream.lost} frames")) {
                     Row(Modifier.padding(start = 4.dp)) { Txt(k, Type.small, Modifier.widthIn(min = 72.dp), p.muted); Txt(v, Type.number) }
                 }
             }
         }
+    }
+}
+
+/**
+ * The pulse of the stream: a bar for each second, as high as the data that went out. Full height is
+ * the bitrate the link may use now. A second that lost frames is orange.
+ */
+@Composable
+private fun Stats(app: App) {
+    val p = LocalPalette.current
+    val s = app.stream
+    val now = s.traffic.lastOrNull()
+    val lost = s.traffic.sumOf { it.lost }
+    Row(
+        Modifier.background(p.panel, CircleShape).border(1.dp, p.border, CircleShape).height(32.dp).padding(horizontal = 14.dp),
+        Arrangement.spacedBy(10.dp),
+        Alignment.CenterVertically,
+    ) {
+        Canvas(Modifier.size((Stream.SECONDS * 3 - 1).dp, 16.dp)) {
+            val w = 2.dp.toPx()
+            val top = maxOf(s.kbps * 125L, s.traffic.maxOfOrNull { it.bytes } ?: 0, 1)
+            repeat(Stream.SECONDS) { i ->
+                val second = s.traffic.getOrNull(i - Stream.SECONDS + s.traffic.size)
+                val h = maxOf(size.height * (second?.bytes ?: 0) / top, w)
+                val color = if (second == null) p.border else if (second.lost > 0) p.warn else p.accent
+                drawRoundRect(color, Offset(i * 3.dp.toPx(), size.height - h), Size(w, h), CornerRadius(w / 2))
+            }
+        }
+        val tiny = Type.number.copy(fontSize = 11.sp)
+        Txt("%.1f Mbit/s".format((now?.bytes ?: 0) * 8 / 1e6), tiny, lines = 1)
+        val fps = now?.frames ?: 0
+        val res = if (s.mode.h == 2160) "4K" else "${s.mode.h}p"
+        Txt("$res $fps fps", tiny, color = if (now != null && fps < s.mode.fps * 0.85) p.warn else p.text, lines = 1)
+        // Only when there is something to say.
+        if (lost > 0) Txt("$lost lost", tiny, color = p.warn, lines = 1)
     }
 }
 

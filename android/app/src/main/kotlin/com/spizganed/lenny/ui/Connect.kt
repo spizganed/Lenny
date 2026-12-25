@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -60,7 +59,6 @@ import androidx.compose.ui.unit.dp
 import com.spizganed.lenny.App
 import com.spizganed.lenny.Computer
 import com.spizganed.lenny.Link
-import com.spizganed.lenny.Quality
 import com.spizganed.lenny.R
 
 /** The mark of the app icon and the name. */
@@ -232,31 +230,5 @@ fun Spinner(color: Color, size: Dp) {
         val box = Size(this.size.width - w, this.size.height - w)
         drawArc(color, 0f, 360f, false, Offset(w / 2, w / 2), box, 0.22f, Stroke(w))
         drawArc(color, turn, 90f, false, Offset(w / 2, w / 2), box, 1f, Stroke(w, cap = StrokeCap.Round))
-    }
-}
-
-@Composable
-fun SettingsPanel(app: App, guide: () -> Unit, open: (Page) -> Unit) {
-    val p = LocalPalette.current
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-        Txt("Settings", Type.title)
-        Txt("Theme", Type.small, Modifier.padding(top = 18.dp), p.muted)
-        Box(Modifier.padding(top = 8.dp).background(p.control, CircleShape).padding(4.dp)) {
-            Segments(Theme.entries, app.theme, Theme::label, Modifier.fillMaxWidth()) { app.theme = it }
-        }
-        Txt("Picture", Type.small, Modifier.padding(top = 14.dp), p.muted)
-        Box(Modifier.padding(top = 8.dp, bottom = 8.dp).background(p.control, CircleShape).padding(4.dp)) {
-            Segments(Quality.entries, app.quality, Quality::label, Modifier.fillMaxWidth()) { app.quality = it }
-        }
-        Txt(app.quality.about, Type.small, color = p.muted)
-        Switch(app.grid, "Grid lines") { app.grid = it }
-        Switch(app.lockTurn, "Lock rotation") { app.lockTurn = it }
-        Switch(app.mirror, "Mirror the picture for the PC") { app.mirror = it }
-        Txt("Turn the picture for the PC", Type.small, Modifier.padding(top = 6.dp), p.muted)
-        Box(Modifier.padding(vertical = 8.dp).background(p.control, CircleShape).padding(4.dp)) {
-            Segments(listOf(0, 90, 180, 270), app.rotate, { "$it°" }, Modifier.fillMaxWidth()) { app.rotate = it }
-        }
-        Switch(app.idleDark, "Go dark after a minute while live") { app.idleDark = it }
-        HelpPart(app, guide, open)
     }
 }

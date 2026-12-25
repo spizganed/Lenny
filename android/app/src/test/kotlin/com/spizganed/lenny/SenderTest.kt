@@ -39,6 +39,8 @@ class SenderTest {
         repeat(5) { gate += Unit }
         assertEquals(3, next()) // was already on its way
         assertEquals(7, next())
+        assertEquals(3, sender.count().lost) // 4, 5 and 6
+        assertEquals(0, sender.count().lost)
         sender.close()
         runner.join(2000)
         assertTrue(!runner.isAlive)

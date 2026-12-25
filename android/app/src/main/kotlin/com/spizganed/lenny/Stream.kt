@@ -43,6 +43,13 @@ class Stream(
     var fast by mutableStateOf(false)
         private set
 
+    /** Second by second, the newest last. */
+    var traffic by mutableStateOf(emptyList<Traffic>())
+        private set
+    /** Frames since the link is up. */
+    var lost by mutableIntStateOf(0)
+        private set
+
     var quality: Quality? = Quality.Balanced
         private set
     /** Picked by hand, in place of [quality]. */
@@ -59,6 +66,7 @@ class Stream(
     private var good: Mode? = null
     private var on = false
     private var watch: Job? = null
+    private var counting: Job? = null
     private val switching = Mutex()
     @Volatile private var encoder: Encoder? = null
     @Volatile private var sender: Sender? = null
@@ -88,10 +96,22 @@ class Stream(
         apply()
         watch?.cancel()
         watch = scope.launch { watch(s, dead) }
+        lost = 0
+        counting?.cancel()
+        counting = scope.launch {
+            while (true) {
+                delay(1000)
+                val now = s.count()
+                traffic = (traffic + now).takeLast(SECONDS)
+                lost += now.lost
+            }
+        }
     }
 
     fun detach() {
         watch?.cancel()
+        counting?.cancel()
+        traffic = emptyList()
         sender?.close()
         sender = null
     }
@@ -328,12 +348,14 @@ class Stream(
         }
     }
 
-    private companion object {
+    companion object {
+        /** The length of [traffic]. */
+        const val SECONDS = 24
         // PowerManager.THERMAL_STATUS_*
-        const val COOL = 1
-        const val MODERATE = 2
-        const val SEVERE = 3
-        const val CRITICAL = 4
-        const val EMERGENCY = 5
+        private const val COOL = 1
+        private const val MODERATE = 2
+        private const val SEVERE = 3
+        private const val CRITICAL = 4
+        private const val EMERGENCY = 5
     }
 }

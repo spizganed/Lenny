@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -23,7 +24,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
@@ -173,10 +173,11 @@ fun Screen(app: App, allowed: Boolean, askCamera: () -> Unit) {
         Blackout(dark, app) { app.dark(false) }
         Sheet(pages.lastOrNull(), { pages = emptyList() }) { page ->
             when (page) {
-                Page.Settings -> SettingsPanel(app, { pages = emptyList(); app.guide = true }, open)
-                is Page.News -> NewsPage(page.release)
-                Page.Licences -> LicencesPage(open)
-                is Page.Licence -> LicencePage(page)
+                Page.Settings -> SettingsPage(app, back, { pages = emptyList(); app.guide = true }, open)
+                is Page.News -> NewsPage(app.updates, page.release, back)
+                Page.About -> AboutPage(app, back, open)
+                Page.Licences -> LicencesPage(back, open)
+                is Page.Licence -> LicencePage(page, back)
             }
         }
         Guide(app, allowed, askCamera)
@@ -274,9 +275,10 @@ private fun Sheet(page: Page?, close: () -> Unit, content: @Composable (Page) ->
                     .fillMaxWidth()
                     // The spring goes a little over: the panel is longer than it looks.
                     .graphicsLayer { translationY = 24.dp.toPx() }
-                    .background(p.panel, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                    .background(p.page, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                    .border(1.dp, p.border, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                     .clickable(null, null) {}
-                    .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 32.dp + WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()),
+                    .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp + WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()),
             ) { content(last) }
         }
     }

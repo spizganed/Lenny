@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -186,29 +185,6 @@ fun <T> Segments(
                 Alignment.Center,
             ) { Txt(label(item), Type.number, color = color, lines = 1) }
         }
-    }
-}
-
-@Composable
-fun Switch(on: Boolean, label: String, onChange: (Boolean) -> Unit) {
-    val p = LocalPalette.current
-    val at by animateFloatAsState(if (on) 1f else 0f, Motion.touch(), label = "knob")
-    val track by animateColorAsState(if (on) Cobalt else p.border, Motion.fade(), label = "track")
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .semantics { stateDescription = if (on) "On" else "Off" }
-            .tap(role = Role.Switch, depth = 0.98f) { onChange(!on) }
-            .padding(vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Txt(label, Type.label, Modifier.weight(1f))
-        Box(
-            Modifier.size(50.dp, 30.dp).background(track, CircleShape).drawBehind {
-                val r = size.height / 2 - 4.dp.toPx()
-                drawCircle(Color.White, r, Offset(size.height / 2 + (size.width - size.height) * at, size.height / 2))
-            },
-        )
     }
 }
 

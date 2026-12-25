@@ -61,6 +61,9 @@ class Rate(val target: Int, private val floor: Int) {
     }
 }
 
+/** [lost]: encoded, but too late to send. */
+data class Traffic(val bytes: Long, val frames: Int, val lost: Int)
+
 /**
  * Encoded frames on their way to the PC. Old frames never pile up: when one
  * waits too long all are dropped, because each needs the one before it, and
@@ -91,6 +94,9 @@ class Sender(
     private var drainEnd = Long.MIN_VALUE / 2
     private var asked = Long.MIN_VALUE / 2
     private var closed = false
+    private var frames = 0
+    private var bytes = 0L
+    private var lost = 0
 
     var rate = Rate(1, 1)
         set(v) = synchronized(lock) { field = v }
@@ -100,7 +106,10 @@ class Sender(
         val n = seq++
         val t = now()
         if ((writing ?: queue.firstOrNull())?.late(t, 150) == true) late(t)
-        if (waitKey && (!key || t < drainEnd)) return@synchronized ask(t)
+        if (waitKey && (!key || t < drainEnd)) {
+            if (left >= 0) lost++ // Before the first one nothing is missing.
+            return@synchronized ask(t)
+        }
         waitKey = false
         queue += Frame(n, key, packet(n), t)
         lock.notifyAll()
@@ -119,6 +128,7 @@ class Sender(
 
     private fun late(t: Long) {
         writing = null // it goes on, but nobody waits for it
+        lost += queue.size
         queue.clear()
         out.clear()
         waitKey = true
@@ -144,6 +154,15 @@ class Sender(
         ask(now())
     }
 
+    /** What went out and what did not since the last call. */
+    fun count() = synchronized(lock) {
+        Traffic(bytes, frames, lost).also {
+            bytes = 0
+            frames = 0
+            lost = 0
+        }
+    }
+
     /** Milliseconds that one write has been stuck. */
     fun stuck() = synchronized(lock) { if (writeStart == 0L) 0 else now() - writeStart }
 
@@ -160,6 +179,8 @@ class Sender(
                     writing = it
                     writeStart = now()
                     left = it.seq
+                    frames++
+                    bytes += it.bytes.size
                 }
             }
             write(frame.bytes)

@@ -56,7 +56,7 @@ class App(private val context: Context) {
     private val prefs = context.getSharedPreferences("lenny", Context.MODE_PRIVATE)
     private val measured = Measured(context)
     private val networks = Networks(context)
-    val updates = Updates(scope, prefs, context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty())
+    val updates = Updates(context, scope, prefs) { visible && link == Link.Off }
     val camera = Camera(context, measured)
     val stream = Stream(scope, camera, measured, changed = ::tell, notice = ::notice)
 
@@ -100,6 +100,14 @@ class App(private val context: Context) {
         set(v) {
             gridState = v
             prefs.edit { putBoolean("grid", v) }
+        }
+    private var statsState by mutableStateOf(prefs.getBoolean("stats", false))
+    /** The numbers of the stream on the live screen. */
+    var stats
+        get() = statsState
+        set(v) {
+            statsState = v
+            prefs.edit { putBoolean("stats", v) }
         }
     private var idleState by mutableStateOf(prefs.getBoolean("idle", true))
     /** Go dark by itself after a minute without a touch while live. */
