@@ -224,8 +224,8 @@ impl Lenny {
         Some(place.child(card).into_any_element())
     }
 
-    /// The last part of the settings.
-    pub fn help_part(&mut self, daily: AnyElement, p: &Palette, cx: &mut Context<Self>) -> Div {
+    /// Cards for the settings: updates, help, about.
+    pub fn help_part(&mut self, daily: AnyElement, p: &Palette, cx: &mut Context<Self>) -> [Div; 3] {
         let muted = p.muted;
         let line = move |id: &'static str, path: &'static str, label: &'static str| {
             tap(row(), id, label, transparent_black(), p)
@@ -294,7 +294,7 @@ impl Lenny {
             .child(link("issues", assets::DONE, "Known problems and ideas", ISSUES))
             .child(page(line("licences", assets::SCALE, "Licences"), Page::Licences, cx))
             .child(txt(format!("Lenny {VERSION}, {}", InstallKind::here()), 12., 400, p.muted).mt(px(6.)));
-        col().child(updates).child(help).child(about)
+        [updates, help, about]
     }
 
     /// OBS cannot load a file from inside an AppImage: Lenny copies its plugin out.

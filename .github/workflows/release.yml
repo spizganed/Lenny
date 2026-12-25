@@ -186,9 +186,10 @@ jobs:
           base64 -d <<< "$KEYSTORE" > "$LENNY_KEYSTORE"
           mkdir out
           (cd android && ./gradlew :app:testDebugUnitTest :app:assembleRelease "-PlennyVersion=$VER")
-          cp android/app/build/outputs/apk/release/app-release.apk "out/Lenny-$VER-android.apk"
+          # No version in the name: the QR code in the PC app points to releases/latest/download/Lenny-Android.apk
+          cp android/app/build/outputs/apk/release/app-release.apk out/Lenny-Android.apk
           # Another key would lock out every phone that has Lenny.
-          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs "out/Lenny-$VER-android.apk" \
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs out/Lenny-Android.apk \
             | grep -q "SHA-256 digest: $(cat packaging/android-key.sha256)" || { echo "wrong Android key"; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

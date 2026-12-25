@@ -8,12 +8,15 @@ use crate::app::Lenny;
 use crate::assets;
 use crate::background;
 use crate::cat::Cat;
-use crate::look::{Look, Motion, Palette, Theme};
+use crate::connect::qr;
+use crate::look::{Look, Motion, Palette, Theme, white};
 use crate::parts::{button, card, col, icon, paint_mark, round_button, row, segments, switch, tap, title, txt};
 use crate::prefs::Prefs;
 use crate::puppet::Mood;
 
 const SIZES: [(u32, u32, &str); 3] = [(1280, 720, "720p"), (1920, 1080, "1080p"), (3840, 2160, "4K")];
+/// The newest phone app. The release workflow keeps the name.
+const APK: &str = "https://github.com/spizganed/Lenny/releases/latest/download/Lenny-Android.apk";
 const DOWNLOAD: &str = "https://github.com/spizganed/Lenny/releases/latest";
 
 type Pick = Box<dyn Fn(&mut Lenny, usize, &mut Context<Lenny>)>;
@@ -126,7 +129,7 @@ impl Lenny {
         });
         let cat = toggle("the-cat", "The cat", self.prefs.cat, |p| p.cat = !p.cat);
         let updates = toggle("updates", "Check every day", self.prefs.updates, |p| p.updates = !p.updates);
-        let help = self.help_part(updates.into_any_element(), p, cx);
+        let [updates, help, about] = self.help_part(updates.into_any_element(), p, cx);
         let obs = self.obs_line(p, cx);
         let small = |text: &'static str| txt(text, 13., 500, p.muted);
         let known = snap.known.iter().enumerate().map(|(i, k)| {
@@ -155,55 +158,48 @@ impl Lenny {
             .children(lock);
         let computer = card("On this computer", p).child(autostart).children(stay).children(obs);
         let phones = (!snap.known.is_empty()).then(|| card("Phones", p).children(known));
+        // Side by side as far as there is room: at the usual size nothing scrolls.
+        let room = f32::from(window.viewport_size().width);
+        let mut columns = vec![
+            col().child(look).child(camera),
+            col().child(computer).children(phones).child(updates),
+            col().child(help).child(about),
+        ];
+        let fit = ((room - 32.) / 290.).floor().clamp(1., 3.) as usize;
+        while columns.len() > fit {
+            let last = columns.pop();
+            let at = columns.len() - 1;
+            let before = std::mem::replace(&mut columns[at], col());
+            columns[at] = before.children(last);
+        }
+        let wide = 340. * fit as f32 + 14. * (fit as f32 - 1.);
+        let head = row().justify_between().child(title("Settings", 24., p.text)).child(
+            round_button("close", assets::CLOSE, "Close", 36., false, p.control, p).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.settings = false;
+                    cx.notify();
+                },
+            )),
+        );
+        let columns = columns.into_iter().map(|c| c.flex_1().flex_basis(px(0.)).min_w(px(0.)));
         // Not the scrolling box itself: that one would squeeze its rows instead of scrolling.
         let all = col()
-            .child(row().justify_between().child(title("Settings", 21., p.text)).child(
-                round_button("close", assets::CLOSE, "Close", 36., false, transparent_black(), p).mr(px(-8.)).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.settings = false;
-                        cx.notify();
-                    }),
-                ),
-            ))
-            .child(look)
-            .child(camera)
-            .child(computer)
-            .children(phones)
-            .child(help);
-        let sheet = div()
-            .id("settings-sheet")
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .right(px(-24. - 340. * (1. - t)))
-            .w(px(364.))
-            .max_w_full()
-            .pr(px(48.))
-            .pl(px(24.))
-            .py(px(18.))
-            .overflow_y_scroll()
-            .occlude()
-            .bg(p.page)
-            .border_l_1()
-            .border_color(p.border)
-            .child(all);
+            .w_full()
+            .max_w(px(wide))
+            .child(head)
+            .child(div().flex().flex_row().items_start().gap(px(14.)).children(columns));
         div()
+            .id("settings-page")
             .absolute()
-            .inset_0()
-            .overflow_hidden()
-            .child(
-                div()
-                    .id("shade")
-                    .absolute()
-                    .inset_0()
-                    .bg(gpui_kit::black().opacity(0.55 * t.clamp(0., 1.)))
-                    .occlude()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.settings = false;
-                        cx.notify();
-                    })),
-            )
-            .child(sheet)
+            .top(px(crate::app::BAR + 16. * (1. - t)))
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .opacity(t.clamp(0., 1.))
+            .occlude()
+            .overflow_y_scroll()
+            .bg(p.page)
+            .child(div().flex().flex_row().justify_center().px(px(16.)).pt(px(4.)).pb(px(16.)).child(all))
             .into_any_element()
     }
 
@@ -222,13 +218,15 @@ impl Lenny {
         let ink = *p;
         let h = f32::from(window.viewport_size().height);
         let room = (h - 390.).clamp(90., 320.);
-        // In the frame, in place of the lens. The phone of the second page is narrow.
+        // In the frame, in place of the lens. On the second page it shares the frame with a code.
         let cat = self.prefs.cat;
         let pixel = (room / 90.).floor().clamp(1., 3.) - if page == 1 && room > 180. { 1. } else { 0. };
         if cat {
             self.cat.update(cx, |c, _| c.be(if page == 1 { Mood::Film } else { Mood::Home }, pixel));
         }
         let up = room * 0.06 * (1. - at.abs()).clamp(0., 1.);
+        // The code for the phone app. Smaller cells are hard to scan.
+        let side = (room * 0.5).max(136.);
         let art = canvas(
             |_, _, _| (),
             move |b, _, window, _| {
@@ -236,7 +234,9 @@ impl Lenny {
                 let pc = (1. - at.abs()).clamp(0., 1.);
                 let phone = (1. - (at - 1.).abs()).clamp(0., 1.);
                 let u = s * 0.6 / 940.;
-                let (w, h) = (s * (0.62 + 0.42 * pc - 0.2 * phone), s * (0.62 + 0.02 * pc + 0.3 * phone));
+                let (w, h) = (s * (0.62 + 0.42 * pc + 0.04 * phone), s * (0.62 + 0.02 * pc + 0.3 * phone));
+                // Always around the code.
+                let (w, h) = (w.max((side + 44.) * phone), h.max((side + 44.) * phone));
                 let c = b.center();
                 let up = s * 0.06 * pc;
                 let frame = Bounds::new(point(c.x - px(w / 2.), c.y - px(h / 2. + up)), size(px(w), px(h)));
@@ -270,7 +270,10 @@ impl Lenny {
                 "A real webcam, from your phone",
                 "Zoom, Teams, Discord, OBS and your browser find a camera with the name Lenny.".into(),
             ),
-            1 => ("Get Lenny on your phone", "Install the Android app from the page with the latest version.".into()),
+            1 => (
+                "Get Lenny on your phone",
+                "Scan this with the camera of your phone. The app downloads, then tap it to install.".into(),
+            ),
             _ => match &missing {
                 Some((why, _)) => ("One thing to set up", why.clone()),
                 None => (
@@ -280,11 +283,11 @@ impl Lenny {
             },
         };
         let extra: AnyElement = match page {
-            1 => tap(row(), "open", "Open the download page", transparent_black(), p)
+            1 => tap(row(), "open", "Open the download page here", transparent_black(), p)
                 .h(px(40.))
                 .px(px(16.))
                 .rounded_full()
-                .child(txt("Open the download page", 15., 500, p.accent))
+                .child(txt("Open the download page here", 15., 500, p.accent))
                 .on_click(|_, _, cx| cx.open_url(DOWNLOAD))
                 .into_any_element(),
             2 if missing.as_ref().is_some_and(|m| m.1.is_some()) => {
@@ -319,17 +322,26 @@ impl Lenny {
             .bg(p.page)
             .opacity(shown.clamp(0., 1.))
             .occlude()
-            .child(div().relative().w_full().child(art).when(cat, |el| {
-                let (w, h) = Cat::room(pixel);
-                let shift = w / 2. - Cat::middle(pixel);
-                el.child(
-                    row()
+            .child(
+                div().relative().w_full().child(art).child(
+                    col()
                         .absolute()
                         .inset_0()
+                        .items_center()
                         .justify_center()
-                        .child(div().ml(px(shift)).mb(px(h * 0.08 + 2. * up)).child(self.cat.clone())),
-                )
-            }))
+                        .when(cat && (page != 1 || room > 250.), |el| {
+                            let (w, h) = Cat::room(pixel);
+                            let low = if page == 1 { 0. } else { h * 0.08 + 2. * up };
+                            let sits = div().ml(px(w - 2. * Cat::middle(pixel))).mb(px(low)).child(self.cat.clone());
+                            el.child(sits)
+                        })
+                        // The cat sits on the code, on the screen of the phone.
+                        .when(page == 1, |el| {
+                            let code = row().size(px(side)).justify_center().rounded(px(14.)).bg(white());
+                            el.child(code.flex_shrink_0().child(qr(APK, side - 20.)))
+                        }),
+                ),
+            )
             .child(title(head, 27., p.text).mt(px(20.)).px(px(20.)).text_center())
             .child(txt(body, 16., 400, p.muted).mt(px(6.)).px(px(20.)).max_w(px(460.)).min_h(px(48.)).text_center())
             .child(extra)
@@ -343,7 +355,8 @@ impl Lenny {
                         )
                     })
                     .child(if page < 2 {
-                        button("next", "Next", true, p).on_click(cx.listener(go(Some(page + 1))))
+                        button("next", if page == 1 { "I have it" } else { "Next" }, true, p)
+                            .on_click(cx.listener(go(Some(page + 1))))
                     } else {
                         button("start", "Start", true, p).on_click(cx.listener(go(None)))
                     }),

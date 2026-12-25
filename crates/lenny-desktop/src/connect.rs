@@ -15,7 +15,7 @@ use crate::look::{Motion, Palette, white};
 use crate::parts::{button, col, icon, paint_mark, row, spinner, title, txt};
 use crate::puppet::Mood;
 
-fn qr(uri: &str, side: f32) -> AnyElement {
+pub fn qr(uri: &str, side: f32) -> AnyElement {
     let Ok(code) = qrcode::QrCode::new(uri) else {
         return div().size(px(side)).into_any_element();
     };
@@ -65,7 +65,7 @@ impl Lenny {
         // The code shrinks before the words go.
         // The cat sits on it. The guide has it for itself.
         let cat = self.prefs.cat && self.guide.is_none() && grow < 0.001 && h > 420.;
-        let side = (h - if cat { 330. } else { 250. }).min(w - 90.).clamp(120., 300.);
+        let side = (h - if cat { 370. } else { 290. }).min(w - 90.).clamp(120., 300.);
         let words = h > 330.;
         let ink = *p;
         let g = grow.clamp(0., 1.2);
@@ -125,6 +125,20 @@ impl Lenny {
                     .child(title(head, if w < 520. { 19. } else { 24. }, p.text).text_center().px(px(16.)))
                     .child(txt(line, 15., 400, p.muted).mt(px(4.)).text_center().px(px(16.)))
                     .child(self.facts(snap, w, p, cx).mt(px(22.)))
+                    .when(!wait && h > 480., |el| {
+                        el.child(
+                            crate::parts::tap(row(), "get-app", "Get the phone app", gpui_kit::transparent_black(), p)
+                                .h(px(34.))
+                                .mt(px(8.))
+                                .px(px(14.))
+                                .rounded_full()
+                                .child(txt("No Lenny on your phone yet?", 14., 500, p.accent))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.guide = Some(1);
+                                    cx.notify();
+                                })),
+                        )
+                    })
             });
         let asking = match &snap.link {
             Link::Asking { name } => Some(name.clone()),
