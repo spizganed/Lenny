@@ -286,12 +286,7 @@ impl Lenny {
                 line("copy-report", if self.help.copied { assets::CHECK } else { assets::COPY }, copy)
                     .on_click(cx.listener(|this, _, _, cx| this.copy_report(false, cx))),
             )
-            .child(txt(
-                "The report is copied. Paste it into the form. It has no addresses, names or keys.",
-                13.,
-                400,
-                p.muted,
-            ));
+            .child(txt("Both copy a report for you to paste. It has no addresses, names or keys.", 13., 400, p.muted));
         let about = card("About", p)
             .child(link("kofi", assets::HEART, "Support Lenny on Ko-fi", KOFI))
             .child(link("github", assets::GITHUB, "Source code", GITHUB))
