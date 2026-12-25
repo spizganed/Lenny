@@ -1,5 +1,5 @@
 //! The cat runs around on the picture: after the laser, after the ball, or
-//! where a hand drops it. Only the movement, no window. Lengths in the art are
+//! where a hand drops it. It eats fish and lives in boxes. Only the movement, no window. Lengths in the art are
 //! pixels of the cat, [`Play::pixel`] on the screen each.
 
 use std::f32::consts::TAU;
@@ -15,6 +15,10 @@ pub enum Toy {
     /// The pointer is the red dot.
     Laser,
     Ball,
+    /// A fish in the hand, until a click lets it fall.
+    Treat,
+    /// It stays in it until another toy comes.
+    Box,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -28,6 +32,8 @@ enum Act {
     Held,
     /// Dropped by the hand.
     Fall,
+    /// The fish, for this long.
+    Eat(f32),
 }
 
 /// Rows of letters, as in `puppet.rs`.
@@ -48,6 +54,52 @@ static ART: LazyLock<Vec<Art>> = LazyLock::new(|| {
 const STEPS: usize = 8;
 /// The body in the drawings of the run, whose boxes are all the same.
 const RUN_MIDDLE: f32 = 22.;
+
+const FISH: [&str; 6] =
+    ["...KKKKK..KK.", ".KK44444KK3K.", "K4K4444443K..", "K443333333K..", ".KK33333KK3K.", "...KKKKK..KK."];
+const BONES: [&str; 6] =
+    [".............", ".............", ".............", ".WW..W.W.W..W", "WKWWWWWWWWWW.", ".WW..W.W.W..W"];
+const HEART: [&str; 6] = [".RR.RR.", "RRRRRRR", "RRRRRRR", ".RRRRR.", "..RRR..", "...R..."];
+/// The box: width and height, and how much of the cat it hides.
+const BOX: (isize, isize) = (38, 17);
+
+fn letters(rows: &[&str], at: (f32, f32)) -> Thing {
+    Thing { at, columns: rows[0].len(), cells: rows.iter().flat_map(|row| row.chars().map(colour)).collect() }
+}
+
+/// Cardboard, open at the top, with the mark of Lenny.
+fn cardboard(at: (f32, f32)) -> Thing {
+    let (w, h) = BOX;
+    let cell = |x: isize, y: isize| {
+        // The flaps hang out at both sides.
+        let side = x.min(w - 1 - x);
+        if side < 5 {
+            let flap = (y - (4 - side) - 1).abs();
+            return match flap {
+                0 | 1 => Some(0x9C7040),
+                2 => Some(0),
+                _ => None,
+            };
+        }
+        if y < 2 {
+            return None;
+        }
+        let ring = (x - 26).pow(2) + (y - 10).pow(2);
+        Some(match (side, y) {
+            (5, _) | (_, 2) => 0,
+            _ if y == h - 1 => 0,
+            _ if (5..=10).contains(&ring) => 0x3B82F6,
+            _ if (12..=14).contains(&x) => 0xE0C48F,
+            (_, 3) => 0xD0A26C,
+            _ => 0xB98A56,
+        })
+    };
+    Thing {
+        at,
+        columns: w as usize,
+        cells: (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| cell(x, y)).collect(),
+    }
+}
 
 /// One thing on the picture. `at` is the middle of its lower edge.
 #[derive(PartialEq)]
@@ -76,7 +128,15 @@ pub struct Play {
     gait: f32,
     /// The hand, and how fast it goes.
     hand: ((f32, f32), (f32, f32)),
+    /// The ball, the fish or the box: place and speed.
     ball: ((f32, f32), (f32, f32)),
+    /// The hand still has the fish.
+    carried: bool,
+    /// Since it is in the box.
+    inside: Option<f32>,
+    /// How much it was stroked, and is still happy about it.
+    strokes: f32,
+    hearts: Vec<((f32, f32), f32)>,
     /// Until it may hit the ball or jump again.
     rest: f32,
     hits: u32,
@@ -107,6 +167,10 @@ impl Play {
             gait: 0.,
             hand: ((0., 0.), (0., 0.)),
             ball: ((0., 0.), (0., 0.)),
+            carried: false,
+            inside: None,
+            strokes: 0.,
+            hearts: Vec::new(),
             rest: 0.,
             hits: 0,
             age: 0.,
@@ -127,7 +191,7 @@ impl Play {
     }
 
     pub fn grab(&mut self, hand: (f32, f32)) {
-        (self.act, self.hand) = (Act::Held, (hand, (0., 0.)));
+        (self.act, self.hand, self.inside) = (Act::Held, (hand, (0., 0.)), None);
     }
 
     /// Lets go. A fast hand throws it.
@@ -141,13 +205,58 @@ impl Play {
     }
 
     pub fn take(&mut self, toy: Toy, area: Rect) {
-        (self.toy, self.hits, self.age, self.rest) = (toy, 0, 0., 0.);
+        (self.toy, self.hits, self.age, self.rest, self.inside) = (toy, 0, 0., 0., None);
+        self.carried = toy == Toy::Treat;
+        if matches!(self.act, Act::Eat(_)) {
+            self.act = Act::Sit;
+        }
         if toy == Toy::Ball {
             // From the side with more room.
             let left = self.at.0 > area.x + area.w / 2.;
             let x = if left { area.x + 10. * self.pixel } else { area.x + area.w - 10. * self.pixel };
             let push = (120. + 80. * self.chance()) * self.pixel;
             self.ball = ((x, area.y + area.h * 0.3), (if left { push } else { -push }, 0.));
+        }
+        if toy == Toy::Box {
+            // Next to it, where there is room.
+            let p = self.pixel;
+            let away = if self.at.0 > area.x + area.w / 2. { -70. * p } else { 70. * p };
+            let wall = (BOX.0 as f32 / 2. + 2.) * p;
+            let x = (self.at.0 + away).clamp(area.x + wall, (area.x + area.w - wall).max(area.x + wall));
+            self.ball = ((x, area.y + area.h * 0.35), (0., 0.));
+        }
+    }
+
+    /// The pointer is busy: a click is not for the camera.
+    pub fn busy(&self) -> bool {
+        self.toy == Toy::Laser || self.carried
+    }
+
+    /// The hand opens. True: it had a fish.
+    pub fn let_go(&mut self, hand: (f32, f32)) -> bool {
+        if self.carried {
+            (self.ball, self.age) = ((hand, (0., 0.)), 0.);
+        }
+        std::mem::take(&mut self.carried)
+    }
+
+    /// The pointer went over its fur.
+    pub fn stroke(&mut self, from: (f32, f32), to: (f32, f32)) {
+        let (dx, up) = (to.0 - self.at.0, self.at.1 - to.1);
+        let on = dx.abs() < 15. * self.pixel && (0. ..38. * self.pixel).contains(&up);
+        if on && matches!(self.act, Act::Sit) && matches!(self.toy, Toy::None | Toy::Box) {
+            self.strokes = (self.strokes + far(from, to) / self.pixel).min(260.);
+        }
+    }
+
+    pub fn purrs(&self) -> bool {
+        self.strokes > 110.
+    }
+
+    fn love(&mut self, many: usize) {
+        for i in 0..many {
+            let x = self.at.0 + (self.chance() - 0.5) * 26. * self.pixel;
+            self.hearts.push(((x, self.at.1 - 30. * self.pixel), i as f32 * -0.18));
         }
     }
 
@@ -162,6 +271,18 @@ impl Play {
         }
         self.age += dt;
         self.rest = (self.rest - dt).max(0.);
+        self.strokes = (self.strokes - 70. * dt).max(0.);
+        // One heart after the other while it purrs.
+        if self.purrs() && (self.age / 0.45).floor() != ((self.age - dt) / 0.45).floor() {
+            self.love(1);
+        }
+        for heart in &mut self.hearts {
+            heart.1 += dt;
+            if heart.1 > 0. {
+                heart.0.1 -= 26. * p * dt;
+            }
+        }
+        self.hearts.retain(|h| h.1 < 1.4);
 
         if self.held() {
             if let Some(hand) = pointer {
@@ -173,13 +294,21 @@ impl Play {
             return false;
         }
 
-        let won = self.toy == Toy::Ball && self.roll(dt, area);
+        let mut won = self.toy == Toy::Ball && self.roll(dt, area);
+        if self.toy == Toy::Box || self.toy == Toy::Treat && !self.carried {
+            // Down, and no bounce.
+            let ((_, y), (_, v)) = &mut self.ball;
+            *v += 700. * p * dt;
+            *y = (*y + *v * dt).min(floor);
+        }
         let target = match self.toy {
             Toy::None => None,
             Toy::Laser => {
                 pointer.filter(|t| (area.x..=area.x + area.w).contains(&t.0) && (area.y..=floor).contains(&t.1))
             }
             Toy::Ball => Some(self.ball.0),
+            Toy::Treat if self.carried => pointer,
+            Toy::Treat | Toy::Box => Some(self.ball.0),
         };
 
         match self.act {
@@ -190,10 +319,23 @@ impl Play {
                 if self.at.1 >= floor && self.speed.1 > 0. {
                     (self.act, self.rest) = (Act::Sit, 0.18);
                     self.speed = (self.speed.0 * 0.3, 0.);
+                    if self.toy == Toy::Box && (self.at.0 - self.ball.0.0).abs() < 12. * p {
+                        (self.at.0, self.speed, self.inside) = (self.ball.0.0, (0., 0.), Some(0.));
+                    }
                 }
             }
             Act::Crouch(left) if left > dt => self.act = Act::Crouch(left - dt),
             Act::Crouch(_) => self.leap(target),
+            Act::Eat(left) if left > dt => self.act = Act::Eat(left - dt),
+            Act::Eat(_) => {
+                (self.act, self.toy) = (Act::Sit, Toy::None);
+                self.love(4);
+                won = true;
+            }
+            Act::Sit | Act::Run if self.inside.is_some() => {
+                self.at.1 = floor;
+                self.inside = self.inside.map(|t| t + dt);
+            }
             Act::Sit | Act::Run => {
                 self.at.1 = floor;
                 self.chase(dt, target);
@@ -222,6 +364,20 @@ impl Play {
             let near = if self.act == Act::Run { 14. } else { 26. } * p;
             if dx.abs() > near {
                 wish = dx.signum() * RUN * p;
+            } else if self.carried {
+                // It waits below the fish.
+            } else if matches!(self.toy, Toy::Treat | Toy::Box) {
+                if up < 1. && self.rest == 0. {
+                    if self.toy == Toy::Treat {
+                        (self.act, self.speed) = (Act::Eat(2.4), (0., 0.));
+                    } else {
+                        // Over the edge and in.
+                        let rise = (2. * GRAVITY * 24.).sqrt() * p;
+                        self.speed = (dx * GRAVITY * p / (2. * rise), -rise);
+                        self.act = Act::Leap;
+                    }
+                    return;
+                }
             } else if up > 34. * p && self.rest == 0. {
                 (self.act, self.speed) = (Act::Crouch(0.2), (0., 0.));
                 return;
@@ -293,7 +449,12 @@ impl Play {
 
     /// Where its eyes go, for the puppet. From -1 to 1.
     pub fn look(&self, pointer: Option<(f32, f32)>) -> Option<(f32, f32)> {
-        let t = if self.toy == Toy::Ball { self.ball.0 } else { pointer? };
+        let t = match self.toy {
+            Toy::Ball => self.ball.0,
+            Toy::Treat if !self.carried => self.ball.0,
+            Toy::Box if self.inside.is_none() => self.ball.0,
+            _ => pointer?,
+        };
         let reach = 100. * self.pixel;
         let eyes = (self.at.0, self.at.1 - 24. * self.pixel);
         Some((((t.0 - eyes.0) / reach).clamp(-1., 1.), ((t.1 - eyes.1) / reach).clamp(-1., 1.)))
@@ -304,7 +465,7 @@ impl Play {
         let which = match self.act {
             Act::Held | Act::Fall => STEPS,
             Act::Run => (self.gait / 7.) as usize % STEPS,
-            Act::Crouch(_) => STEPS + 1,
+            Act::Crouch(_) | Act::Eat(_) => STEPS + 1,
             // Up with the paws first, down with the legs under it.
             Act::Leap => {
                 if up {
@@ -314,7 +475,13 @@ impl Play {
                 }
             }
             // Something is right above it.
-            Act::Sit if self.toy != Toy::None && self.look(pointer).is_some_and(|l| l.1 < -0.35) => STEPS + 3,
+            Act::Sit
+                if self.inside.is_none()
+                    && self.toy != Toy::None
+                    && self.look(pointer).is_some_and(|l| l.1 < -0.35) =>
+            {
+                STEPS + 3
+            }
             Act::Sit => return Pose::Sit,
         };
         let art = &ART[which];
@@ -331,23 +498,44 @@ impl Play {
         Pose::Art(Thing { at: (x, self.at.1), columns, cells })
     }
 
-    /// The ball or the dot.
-    pub fn toys(&self, pointer: Option<(f32, f32)>) -> Option<Thing> {
+    /// Rows of the cat that are down in the box. It ducks, peeks out, and comes up again.
+    pub fn sunk(&self) -> Option<usize> {
+        let t = self.inside? % 8.;
+        let glide = |from: f32, a: f32, b: f32| {
+            let u = ((t - from) / 0.22).clamp(0., 1.);
+            a + (b - a) * u * u * (3. - 2. * u)
+        };
+        let rows = if t < 4.6 {
+            glide(4., 0., 25.)
+        } else if t < 6.6 {
+            glide(5.6, 25., 7.)
+        } else {
+            glide(7., 7., 0.)
+        };
+        // Somebody strokes it: it stays up.
+        Some(if self.purrs() { 0 } else { rows as usize })
+    }
+
+    /// The toy and the hearts, over the cat.
+    pub fn toys(&self, pointer: Option<(f32, f32)>) -> Vec<Thing> {
+        let p = self.pixel;
         let round = |at: (f32, f32), r: isize, paint: &dyn Fn(isize, isize) -> Option<u32>| Thing {
-            at: (at.0, at.1 + (r as f32 + 0.5) * self.pixel),
+            at: (at.0, at.1 + (r as f32 + 0.5) * p),
             columns: (r * 2 + 1) as usize,
             cells: (-r..=r).flat_map(|y| (-r..=r).map(move |x| (x, y))).map(|(x, y)| paint(x, y)).collect(),
         };
-        match self.toy {
+        let toy = match self.toy {
             Toy::None => None,
-            Toy::Laser => Some(round(pointer?, 3, &|x, y| match x * x + y * y {
-                0..=1 => Some(0xFFFFFF),
-                2..=4 => Some(0xFF5050),
-                5..=10 => Some(0xE01010),
-                _ => None,
-            })),
+            Toy::Laser => pointer.map(|at| {
+                round(at, 3, &|x, y| match x * x + y * y {
+                    0..=1 => Some(0xFFFFFF),
+                    2..=4 => Some(0xFF5050),
+                    5..=10 => Some(0xE01010),
+                    _ => None,
+                })
+            }),
             Toy::Ball => {
-                let turn = self.ball.0.0 / (6. * self.pixel) % TAU;
+                let turn = self.ball.0.0 / (6. * p) % TAU;
                 Some(round(self.ball.0, 4, &|x, y| match x * x + y * y {
                     // The thread turns with it.
                     0..=7 if (x as f32 * turn.cos() + y as f32 * turn.sin()).abs() < 0.6 => Some(0x56C8F5),
@@ -356,7 +544,22 @@ impl Play {
                     _ => None,
                 }))
             }
-        }
+            Toy::Treat if self.carried => pointer.map(|(x, y)| letters(&FISH, (x, y + 3. * p))),
+            Toy::Treat => {
+                let eaten = matches!(self.act, Act::Eat(left) if left < 1.1);
+                let x = match self.act {
+                    // Right at its mouth.
+                    Act::Eat(_) => self.at.0 + if self.right { 24. } else { -24. } * p,
+                    _ => self.ball.0.0,
+                };
+                Some(letters(if eaten { &BONES } else { &FISH }, (x, self.ball.0.1)))
+            }
+            Toy::Box => Some(cardboard(self.ball.0)),
+        };
+        let hearts = self.hearts.iter().filter(|h| h.1 > 0.);
+        // They sway on the way up.
+        let hearts = hearts.map(|(at, age)| letters(&HEART, (at.0 + (age * 5.).sin() * 2. * p, at.1)));
+        toy.into_iter().chain(hearts).collect()
     }
 }
 
@@ -414,6 +617,57 @@ mod tests {
             inside(&play);
         }
         assert_eq!((play.act, play.at.1), (Act::Sit, 500.));
+    }
+
+    #[test]
+    fn it_eats_the_fish() {
+        for x in [120., 500., 880.] {
+            let mut play = Play::new(3);
+            play.step(DT, AREA, None);
+            play.take(Toy::Treat, AREA);
+            let hand = Some((x, 200.));
+            (0..60).for_each(|_| _ = play.step(DT, AREA, hand));
+            assert!(play.busy() && play.let_go((x, 200.)) && !play.let_go((x, 200.)));
+            let won = (0..600).filter(|_| play.step(DT, AREA, hand)).count();
+            assert_eq!((won, play.toy, play.act), (1, Toy::None, Act::Sit), "at {x}");
+        }
+    }
+
+    #[test]
+    fn it_moves_into_the_box_and_a_hand_gets_it_out() {
+        let mut play = Play::new(3);
+        play.step(DT, AREA, None);
+        play.take(Toy::Box, AREA);
+        (0..300).for_each(|_| _ = play.step(DT, AREA, None));
+        assert!(play.inside.is_some() && play.at.0 == play.ball.0.0);
+        let mut deepest = 0;
+        for _ in 0..600 {
+            play.step(DT, AREA, None);
+            deepest = deepest.max(play.sunk().unwrap());
+        }
+        assert_eq!(deepest, 25);
+        play.grab((400., 100.));
+        assert_eq!(play.sunk(), None);
+        play.drop();
+        (0..400).for_each(|_| _ = play.step(DT, AREA, None));
+        assert!(play.inside.is_some(), "back into the box");
+    }
+
+    #[test]
+    fn strokes_make_it_purr_for_a_while() {
+        let mut play = Play::new(3);
+        play.step(DT, AREA, None);
+        let (x, y) = (play.at.0, play.at.1 - 40.);
+        for i in 0..60 {
+            let side = |i: i32| (x + if i % 20 < 10 { 1. } else { -1. } * (i % 10) as f32, y);
+            play.stroke((side(i).0 - 12., y), side(i));
+            play.step(DT, AREA, None);
+        }
+        assert!(play.purrs() && !play.hearts.is_empty());
+        // Far away is not on the fur.
+        play.stroke((0., 0.), (9000., 0.));
+        (0..600).for_each(|_| _ = play.step(DT, AREA, None));
+        assert!(!play.purrs() && play.hearts.is_empty());
     }
 
     #[test]

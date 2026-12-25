@@ -185,6 +185,8 @@ pub struct Puppet {
     pub mood: Mood,
     /// In December.
     pub hat: bool,
+    /// Somebody strokes it.
+    pub purrs: bool,
     cells: Box<Cells>,
     shown: Box<Cells>,
     seed: u32,
@@ -205,6 +207,7 @@ impl Puppet {
         Self {
             mood: Mood::Home,
             hat,
+            purrs: false,
             cells: Box::new([None; W * H]),
             shown: Box::new([None; W * H]),
             seed: seed | 1,
@@ -292,7 +295,7 @@ impl Puppet {
         } else {
             ease(w, 0.1, 0.5) * (1. - ease(w, 2.3, 2.7))
         };
-        let happy = (0.22..2.5).contains(&w) || (0.05..1.1).contains(&h);
+        let happy = self.purrs || (0.22..2.5).contains(&w) || (0.05..1.1).contains(&h);
         let up = if (0. ..0.5).contains(&h) { round(5. * (PI * h / 0.5).sin()) } else { 0 };
         let breath = 0.5 - 0.5 * (PI * t).cos();
         let nod = round(breath + self.look.1 * 0.8).clamp(-1, 1);

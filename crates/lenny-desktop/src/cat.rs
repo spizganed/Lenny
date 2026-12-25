@@ -9,8 +9,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Bounds, Context, CursorStyle, EventEmitter, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, Render, Window, canvas, div, fill, point, px, rgb, size,
+    AnyElement, Bounds, Context, CursorStyle, DispatchPhase, EventEmitter, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Render, Window, canvas, div, fill, point, px, rgb, size,
 };
 use lenny_engine::{Command, Engine, Sprite};
 
@@ -162,8 +162,10 @@ impl Cat {
             self.puppet.hop();
             cx.emit(Changed);
         }
-        yard.laser.set(self.play.toy == Toy::Laser);
-        self.puppet.mood = if self.play.toy == Toy::None { Mood::Film } else { Mood::Home };
+        yard.laser.set(self.play.busy());
+        self.puppet.purrs = self.play.purrs();
+        let films = self.play.toy == Toy::None && !self.play.purrs();
+        self.puppet.mood = if films { Mood::Film } else { Mood::Home };
         self.puppet.step(dt, self.play.look(pointer));
         let cat = match self.play.pose(pointer) {
             Pose::Art(thing) => thing,
@@ -171,10 +173,20 @@ impl Cat {
                 let (x, y) = self.play.at;
                 // Its body is not in the middle of the drawing.
                 let x = x + (W as f32 / 2. - LEFT as f32 - 12.) * self.pixel;
-                Thing { at: (x, y), columns: W, cells: self.puppet.picture().to_vec() }
+                let mut cells = self.puppet.picture().to_vec();
+                if let Some(sunk) = self.play.sunk() {
+                    // In the box: the tail is in it too, and what is deeper than the floor is not there.
+                    for (i, cell) in cells.iter_mut().enumerate() {
+                        if i / W > TOP + 15 && (i % W).abs_diff(LEFT + 12) > 12 {
+                            *cell = None;
+                        }
+                    }
+                    cells.truncate((H - sunk) * W);
+                }
+                Thing { at: (x, y), columns: W, cells }
             }
         };
-        let things: Vec<Thing> = [Some(cat), self.play.toys(pointer)].into_iter().flatten().collect();
+        let things: Vec<Thing> = std::iter::once(cat).chain(self.play.toys(pointer)).collect();
         if things == self.things && self.sent == self.in_call {
             return false;
         }
@@ -292,6 +304,10 @@ impl Cat {
                 let t = this.clone();
                 window.on_mouse_event(move |e: &MouseMoveEvent, _, _, cx| {
                     t.update(cx, |t, _| {
+                        let spot = |p: Point<Pixels>| (f32::from(p.x), f32::from(p.y));
+                        if let Some(last) = t.pointer.filter(|_| t.pressed.is_none()) {
+                            t.play.stroke(spot(last), spot(e.position));
+                        }
                         t.pointer = Some(e.position);
                         let far = t.pressed.is_some_and(|p| (e.position - p).magnitude() > 4.);
                         if far && !t.play.held() {
@@ -299,6 +315,12 @@ impl Cat {
                             t.play.grab((e.position.x.into(), e.position.y.into()));
                         }
                     });
+                });
+                let t = this.clone();
+                window.on_mouse_event(move |e: &MouseDownEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble {
+                        t.update(cx, |t, _| _ = t.play.let_go((e.position.x.into(), e.position.y.into())));
+                    }
                 });
                 let t = this.clone();
                 window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| {
@@ -335,7 +357,7 @@ impl Cat {
                 }),
             );
         let menu = self.menu.then(|| {
-            const WIDE: f32 = 300.;
+            const WIDE: f32 = 396.;
             let p = palette(cx);
             let label = if self.in_call { "Hide in the call" } else { "Show in the call" };
             let left = (x - WIDE / 2.).min(area.x - f32::from(origin.x) + area.w - WIDE - 8.).max(8.);
@@ -345,7 +367,7 @@ impl Cat {
                 .top(px((y - 40. * pixel - 48.).max(8.)))
                 .w(px(WIDE))
                 .p(px(6.))
-                .gap(px(6.))
+                .gap(px(4.))
                 .justify_center()
                 .rounded(px(14.))
                 .bg(p.panel)
@@ -354,13 +376,15 @@ impl Cat {
                 .occlude()
                 .child(small("laser", "Laser", p.text, &p).on_click(cx.listener(|t, _, _, cx| t.take(Toy::Laser, cx))))
                 .child(small("ball", "Ball", p.text, &p).on_click(cx.listener(|t, _, _, cx| t.take(Toy::Ball, cx))))
+                .child(small("fish", "Fish", p.text, &p).on_click(cx.listener(|t, _, _, cx| t.take(Toy::Treat, cx))))
+                .child(small("box", "Box", p.text, &p).on_click(cx.listener(|t, _, _, cx| t.take(Toy::Box, cx))))
                 .child(
                     small("in-call", label, p.accent, &p)
                         .on_click(cx.listener(|t, _, _, cx| t.show_in_call(!t.in_call, cx))),
                 )
         });
-        // While the pointer is the laser, the cat is no button.
-        let body = (self.play.toy != Toy::Laser).then_some(body);
+        // While the pointer is the laser or has the fish, the cat is no button.
+        let body = (!self.play.busy()).then_some(body);
         div().size_full().relative().child(picture).children(body).children(menu).into_any_element()
     }
 }

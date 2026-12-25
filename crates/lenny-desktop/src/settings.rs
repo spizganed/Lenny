@@ -223,7 +223,10 @@ impl Lenny {
         let obs = self.obs_line(p, cx);
         col()
             .child(line("Theme", "", p).child(theme))
-            .child(line("The cat", "Drag it, click it for toys, or let it walk through your call", p).child(cat))
+            .child(
+                line("The cat", "Stroke it, drag it, click it for toys, or let it walk through your call", p)
+                    .child(cat),
+            )
             .child(line("Start with the computer", "In the background, ready for your phone", p).child(autostart))
             .children(stay.map(|s| line("Keep running when closed", "Lenny stays in the tray", p).child(s)))
             .children(obs)
