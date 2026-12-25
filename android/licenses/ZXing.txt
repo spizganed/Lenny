@@ -1,1 +1,0 @@
-QR codes: ZXing core (https://github.com/zxing/zxing), Apache License 2.0.

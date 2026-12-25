@@ -30,6 +30,9 @@ android {
         }
     }
 
+    // The licence texts for the settings.
+    sourceSets["main"].assets.srcDir("../licenses")
+
     buildFeatures { compose = true }
 
     compileOptions {

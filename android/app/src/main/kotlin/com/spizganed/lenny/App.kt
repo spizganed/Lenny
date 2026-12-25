@@ -56,6 +56,7 @@ class App(private val context: Context) {
     private val prefs = context.getSharedPreferences("lenny", Context.MODE_PRIVATE)
     private val measured = Measured(context)
     private val networks = Networks(context)
+    val updates = Updates(scope, prefs, context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty())
     val camera = Camera(context, measured)
     val stream = Stream(scope, camera, measured, changed = ::tell, notice = ::notice)
 
@@ -430,7 +431,7 @@ class App(private val context: Context) {
         PROTOCOL,
         prefs.getString("id", null) ?: UUID.randomUUID().toString().also { prefs.edit { putString("id", it) } },
         Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL,
-        context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty(),
+        updates.version,
         pc.token,
         known().find { it.same(pc) }?.secret,
     )
@@ -580,9 +581,8 @@ class App(private val context: Context) {
             is Link.Connecting -> "connecting"
             Link.Off -> "off"
         }
-        val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
         return """
-            |Lenny $version, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}
+            |Lenny ${updates.version}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}
             |${Build.DISPLAY}
             |Link: $state
             |Camera: ${camera.side?.id}, ${camera.health}, thermal ${phone.thermal}

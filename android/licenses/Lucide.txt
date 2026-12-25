@@ -1,1 +1,0 @@
-Icons: Lucide (https://lucide.dev), ISC license.

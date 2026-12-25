@@ -77,7 +77,9 @@ fun Screen(app: App, allowed: Boolean, askCamera: () -> Unit) {
     val live = app.link is Link.Live
     val grow by animateFloatAsState(if (live) 1f else 0f, Motion.scene(), label = "grow")
     val g = grow.coerceIn(0f, 1f)
-    var settings by remember { mutableStateOf(false) }
+    var pages by remember { mutableStateOf(emptyList<Page>()) }
+    val open = { page: Page -> pages += page }
+    val back = { pages = pages.dropLast(1) }
     val dark = app.dark
     var touches by remember { mutableIntStateOf(0) }
     LaunchedEffect(live) { if (!live) app.dark(false) }
@@ -147,7 +149,7 @@ fun Screen(app: App, allowed: Boolean, askCamera: () -> Unit) {
             ) {
                 Logo()
                 Box(
-                    Modifier.semantics { contentDescription = "Settings" }.tap(depth = 0.88f) { settings = true }.size(48.dp),
+                    Modifier.semantics { contentDescription = "Settings" }.tap(depth = 0.88f) { open(Page.Settings) }.size(48.dp),
                     Alignment.Center,
                 ) { Icon(R.drawable.ic_settings_2, p.muted, 22.dp) }
             }
@@ -161,7 +163,7 @@ fun Screen(app: App, allowed: Boolean, askCamera: () -> Unit) {
                         alpha = calm * calm
                         if (sideways) translationX = size.width * g else translationY = size.height * 0.6f * g
                     },
-            ) { ConnectPanel(app, allowed || scene, askCamera) }
+            ) { ConnectPanel(app, allowed || scene, askCamera, open) }
         }
 
         // Live.
@@ -169,17 +171,19 @@ fun Screen(app: App, allowed: Boolean, askCamera: () -> Unit) {
             LiveControls(app, live, sideways, safe) { app.dark(true) }
         }
         Blackout(dark, app) { app.dark(false) }
-        Sheet(settings, { settings = false }) {
-            SettingsPanel(app) {
-                settings = false
-                app.guide = true
+        Sheet(pages.lastOrNull(), { pages = emptyList() }) { page ->
+            when (page) {
+                Page.Settings -> SettingsPanel(app, { pages = emptyList(); app.guide = true }, open)
+                is Page.News -> NewsPage(page.release)
+                Page.Licences -> LicencesPage(open)
+                is Page.Licence -> LicencePage(page)
             }
         }
         Guide(app, allowed, askCamera)
 
         BackHandler(live && !dark) { app.disconnect() }
         BackHandler(app.link is Link.Connecting) { app.disconnect() }
-        BackHandler(settings) { settings = false }
+        BackHandler(pages.isNotEmpty(), back)
         BackHandler(app.scanning) { app.scan(false) }
         BackHandler(dark) { app.dark(false) }
     }
@@ -249,8 +253,12 @@ private fun Blackout(on: Boolean, app: App, wake: () -> Unit) {
 
 /** A panel from below. Tap outside or go back to close. */
 @Composable
-private fun Sheet(open: Boolean, close: () -> Unit, content: @Composable () -> Unit) {
+private fun Sheet(page: Page?, close: () -> Unit, content: @Composable (Page) -> Unit) {
     val p = LocalPalette.current
+    val open = page != null
+    // It slides out with the page it had.
+    var last by remember { mutableStateOf<Page>(Page.Settings) }
+    if (page != null) last = page
     AnimatedVisibility(open, enter = fadeIn(tween(160)), exit = fadeOut(tween(160))) {
         Box(Modifier.fillMaxSize().background(Color(0x99000000)).clickable(null, null, onClickLabel = "Close", onClick = close))
     }
@@ -269,7 +277,7 @@ private fun Sheet(open: Boolean, close: () -> Unit, content: @Composable () -> U
                     .background(p.panel, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                     .clickable(null, null) {}
                     .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 32.dp + WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()),
-            ) { content() }
+            ) { content(last) }
         }
     }
 }

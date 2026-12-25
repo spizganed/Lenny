@@ -1,8 +1,5 @@
 package com.spizganed.lenny.ui
 
-import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -43,7 +40,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,20 +53,15 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.ClipEntry
-import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import com.spizganed.lenny.App
 import com.spizganed.lenny.Computer
 import com.spizganed.lenny.Link
 import com.spizganed.lenny.Quality
 import com.spizganed.lenny.R
-import kotlinx.coroutines.launch
 
 /** The mark of the app icon and the name. */
 @Composable
@@ -106,11 +97,12 @@ fun DrawScope.mark(p: Palette, frame: Size, ring: Float = 1f, ringAt: Offset = O
 }
 
 @Composable
-fun ConnectPanel(app: App, sees: Boolean, askCamera: () -> Unit) {
+fun ConnectPanel(app: App, sees: Boolean, askCamera: () -> Unit, open: (Page) -> Unit) {
     val p = LocalPalette.current
     val connecting = app.link as? Link.Connecting
     var typing by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
+        app.updates.news?.let { NewsRow(it, { open(Page.News(it)) }, app.updates::later) }
         Column(
             Modifier
                 .fillMaxWidth()
@@ -244,7 +236,7 @@ fun Spinner(color: Color, size: Dp) {
 }
 
 @Composable
-fun SettingsPanel(app: App, guide: () -> Unit) {
+fun SettingsPanel(app: App, guide: () -> Unit, open: (Page) -> Unit) {
     val p = LocalPalette.current
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
         Txt("Settings", Type.title)
@@ -265,28 +257,6 @@ fun SettingsPanel(app: App, guide: () -> Unit) {
             Segments(listOf(0, 90, 180, 270), app.rotate, { "$it°" }, Modifier.fillMaxWidth()) { app.rotate = it }
         }
         Switch(app.idleDark, "Go dark after a minute while live") { app.idleDark = it }
-        val context = LocalContext.current
-        val clipboard = LocalClipboard.current
-        val scope = rememberCoroutineScope()
-        var copied by remember { mutableStateOf(false) }
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-            Action("Show the guide again", guide)
-            Action(if (copied) "Copied" else "Copy report") {
-                scope.launch {
-                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Lenny report", app.report())))
-                    copied = true
-                }
-            }
-        }
-        Action("Report a problem") {
-            try {
-                context.startActivity(Intent(Intent.ACTION_VIEW, "https://github.com/spizganed/Lenny/issues/new".toUri()))
-            } catch (_: ActivityNotFoundException) { // No browser.
-            }
-        }
+        HelpPart(app, guide, open)
     }
 }
-
-@Composable
-private fun Action(text: String, onClick: () -> Unit) =
-    Box(Modifier.tap(depth = 0.97f, onClick = onClick).height(48.dp), Alignment.CenterStart) { Txt(text, Type.label, color = LocalPalette.current.accent) }

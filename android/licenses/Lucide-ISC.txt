@@ -1,0 +1,1 @@
+../../crates/lenny-support/licences/Lucide-ISC.txt
