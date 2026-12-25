@@ -33,3 +33,6 @@ tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
 gpui-fast-platform = { version = "=0.1.23", features = ["windows-manifest-provided-by-host"] }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 windows-registry = "0.6"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

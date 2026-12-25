@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Lenny
+Comment=Use your phone as a webcam
+Exec=lenny
+Icon=io.github.spizganed.Lenny
+StartupWMClass=io.github.spizganed.Lenny
+Terminal=false
+Categories=AudioVideo;Video;

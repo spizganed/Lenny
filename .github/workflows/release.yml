@@ -1,0 +1,199 @@
+name: release
+
+# By hand only. Builds the Windows installer and the AppImage into a draft
+# release. Test the draft, then publish it: that makes the tag.
+# How: packaging/README.md
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, for example 2.0.0 or 2.0.0-rc.1
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  VER: ${{ inputs.version }}
+
+jobs:
+  # Fails in seconds, not after the builds.
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check the version and the signing key
+        shell: bash # with pipefail: no key and an empty update_key.bin are equal too
+        env:
+          LENNY_SIGNING_KEY: ${{ secrets.LENNY_SIGNING_KEY }}
+        run: |
+          [[ $VER =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "bad version $VER"; exit 1; }
+          # A key that does not match the public key in the app breaks every update.
+          openssl pkey -in <(printf '%s\n' "$LENNY_SIGNING_KEY") -pubout -outform DER | tail -c 32 \
+            | cmp - crates/lenny-support/src/update_key.bin \
+            || { echo "LENNY_SIGNING_KEY does not match update_key.bin (packaging/README.md)"; exit 1; }
+
+  ffmpeg:
+    needs: check
+    strategy:
+      matrix:
+        os: [linux, windows]
+    runs-on: ubuntu-latest
+    container: mirror.gcr.io/library/debian:12@sha256:33fc44453a598baa52b37ff6508fda79efcf6a2accca7c211eb59251ced5c300
+    steps:
+      - name: Install system packages
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl build-essential nasm pkg-config xz-utils \
+            libva-dev libdrm-dev gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: ffmpeg.tar.gz
+          key: ffmpeg-${{ matrix.os }}-${{ hashFiles('packaging/ffmpeg/build.sh') }}
+      - name: Build FFmpeg
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          packaging/ffmpeg/build.sh ${{ matrix.os }} /tmp/ffmpeg
+          # A tar keeps the links of the libraries.
+          tar -C /tmp/ffmpeg -czf ffmpeg.tar.gz .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ffmpeg-${{ matrix.os }}
+          path: ffmpeg.tar.gz
+          if-no-files-found: error
+
+  linux:
+    needs: ffmpeg
+    runs-on: ubuntu-latest
+    # The oldest glibc that the AppImage needs: 2.36.
+    container: mirror.gcr.io/library/debian:12@sha256:33fc44453a598baa52b37ff6508fda79efcf6a2accca7c211eb59251ced5c300
+    steps:
+      - name: Install system packages
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git build-essential pkg-config clang libclang-dev \
+            file xz-utils desktop-file-utils \
+            libpipewire-0.3-dev libspa-0.2-dev libdbus-1-dev libdrm-dev libva-dev \
+            libasound2-dev libx11-dev libx11-xcb-dev libxcb1-dev libxcb-shm0-dev \
+            libxcb-randr0-dev libxcb-xkb-dev libfontconfig-dev libfreetype-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
+          # The pipewire crate needs newer headers. Keep the old library to check against.
+          mkdir /opt/pw-bookworm
+          cp -L /usr/lib/x86_64-linux-gnu/libpipewire-0.3.so.0 /opt/pw-bookworm/
+          echo "deb http://deb.debian.org/debian bookworm-backports main" > /etc/apt/sources.list.d/backports.list
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            -t bookworm-backports libpipewire-0.3-dev libspa-0.2-dev
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ffmpeg-linux
+      - uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build and package
+        shell: bash
+        run: |
+          mkdir /tmp/ffmpeg
+          tar -C /tmp/ffmpeg -xzf ffmpeg.tar.gz
+          sed -i "s/^version = \".*\"/version = \"$VER\"/" Cargo.toml
+          cargo update --workspace
+          packaging/linux/appimage.sh "$VER" /tmp/ffmpeg out
+          # Lenny must start with the older pipewire too.
+          old=/opt/pw-bookworm/libpipewire-0.3.so.0
+          new=/usr/lib/x86_64-linux-gnu/libpipewire-0.3.so.0
+          missing=$(nm -D --undefined-only target/release/lenny | awk '{print $2}' | sort -u \
+            | comm -12 - <(nm -D --defined-only $new | awk '{print $3}' | sort -u) \
+            | comm -23 - <(nm -D --defined-only $old | awk '{print $3}' | sort -u))
+          [ -z "$missing" ] || { echo "needs a newer pipewire: $missing"; exit 1; }
+          # The GPL source of the FFmpeg in both packages.
+          tar -C /tmp/ffmpeg/source -cJf "out/Lenny-$VER-ffmpeg-source.tar.xz" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-linux
+          path: out/*
+          if-no-files-found: error
+
+  windows:
+    needs: ffmpeg
+    runs-on: windows-latest
+    env:
+      FFMPEG_DIR: C:\ffmpeg
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+      # A big stack for the build script of ffmpeg-sys-next. The C runtime is
+      # linked in: no VC++ redistributable needed, also for the two DLLs.
+      RUSTFLAGS: -C link-arg=/STACK:16777216 -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ffmpeg-windows
+      - name: Unpack FFmpeg
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path $env:FFMPEG_DIR -Force | Out-Null
+          tar -C $env:FFMPEG_DIR -xf ffmpeg.tar.gz
+          if ($LASTEXITCODE -ne 0) { throw "cannot unpack FFmpeg" }
+      - uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build
+        shell: bash
+        run: |
+          sed -i "s/^version = \".*\"/version = \"$VER\"/" Cargo.toml
+          cargo update --workspace
+          cargo build --release --locked -p lenny-desktop -p lenny-camera-win -p lenny-obs
+      - name: Stage
+        shell: bash
+        run: |
+          mkdir -p stage/ffmpeg
+          cp target/release/{lenny.exe,lenny_camera_win.dll,lenny_obs.dll} stage/
+          ff=$(cygpath "$FFMPEG_DIR")
+          cp "$ff"/bin/{avcodec,avformat,avutil,swscale}-*.dll stage/
+          cp "$ff"/licenses/* "$ff"/BUILDINFO stage/ffmpeg/
+          cp crates/lenny-support/licences/FFmpeg.txt stage/ffmpeg/SOURCE.txt
+      - name: Package the installer
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --version 6.7.1 -y --no-progress
+          }
+          & $iscc "/DAppVersion=$env:VER" "/DStageDir=$PWD\stage" "/DOutDir=$PWD\out" packaging\windows\lenny.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-windows
+          path: out/Lenny-*-windows-x64-setup.exe
+          if-no-files-found: error
+
+  publish:
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: out
+          merge-multiple: true
+      - name: Checksums and signature
+        env:
+          LENNY_SIGNING_KEY: ${{ secrets.LENNY_SIGNING_KEY }}
+        run: |
+          cd out
+          sha256sum -- * > ../SHA256SUMS
+          mv ../SHA256SUMS .
+          openssl pkeyutl -sign -rawin -inkey <(printf '%s\n' "$LENNY_SIGNING_KEY") -in SHA256SUMS -out SHA256SUMS.sig
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pre=()
+          [[ $VER != *-* ]] || pre=(--prerelease)
+          gh release create "v$VER" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Lenny $VER" --notes "" --draft "${pre[@]}"
