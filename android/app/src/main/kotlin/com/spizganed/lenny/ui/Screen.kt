@@ -197,7 +197,7 @@ fun Screen(app: App, allowed: Boolean, askCamera: () -> Unit) {
         Sheet(pages.lastOrNull(), { pages = emptyList() }) { page ->
             when (page) {
                 Page.Settings -> SettingsPage(app, back, { pages = emptyList(); app.guide = true }, open)
-                is Page.News -> NewsPage(app.updates, page.release, back)
+                is Page.News -> NewsPage(app.updates, page.release, app.cat, back)
                 Page.About -> AboutPage(app, back, open)
                 Page.Licences -> LicencesPage(back, open)
                 is Page.Licence -> LicencePage(page, back)

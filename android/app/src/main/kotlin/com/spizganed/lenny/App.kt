@@ -30,6 +30,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.IOException
 import java.util.UUID
@@ -52,6 +53,20 @@ class Lenny : Application() {
     /** One for the process: the screen comes and goes, the stream stays. */
     val app by lazy { App(this) }
 }
+
+/** A camera and its controls, to come back to with one tap. */
+@Serializable
+data class Look(
+    val name: String,
+    val camera: String,
+    val zoom: Float,
+    val ev: Int,
+    val iso: Int?,
+    val shutter: Long?,
+    val focus: Float?,
+    val white: Int,
+    val kelvin: Int?,
+)
 
 /** What the screens draw, and what the PC is told. Main thread only. */
 class App(private val context: Context) {
@@ -220,6 +235,48 @@ class App(private val context: Context) {
         controls = controls.change()
         camera.apply(controls)
         tell()
+    }
+
+    private var looksState by mutableStateOf(
+        try {
+            Json.decodeFromString<List<Look>>(prefs.getString("looks", null) ?: "[]")
+        } catch (_: IllegalArgumentException) {
+            emptyList()
+        },
+    )
+    var looks
+        get() = looksState
+        private set(v) {
+            looksState = v
+            prefs.edit { putString("looks", Json.encodeToString(v)) }
+        }
+    /** The look that is on now, until a control moves. */
+    val worn get() = looks.find { it == look(it.name) }
+
+    private fun look(name: String): Look? {
+        val id = camera.side?.id ?: return null
+        return controls.run { Look(name, id, zoom, ev, iso, shutter, focus, white, kelvin) }
+    }
+
+    /** A name that is there already gets the new look. */
+    fun saveLook(name: String) {
+        val new = look(name) ?: return
+        looks = if (looks.any { it.name == name }) looks.map { if (it.name == name) new else it } else looks + new
+    }
+
+    fun dropLook(look: Look) {
+        looks -= look
+    }
+
+    fun wear(look: Look) {
+        val side = camera.sides.find { it.id == look.camera } ?: return
+        if (side !== camera.side) use(side)
+        control {
+            copy(
+                zoom = look.zoom.coerceIn(side.zoom), ev = look.ev, iso = look.iso, shutter = look.shutter,
+                focus = look.focus, point = null, white = look.white, kelvin = look.kelvin,
+            )
+        }
     }
 
     fun flip() {

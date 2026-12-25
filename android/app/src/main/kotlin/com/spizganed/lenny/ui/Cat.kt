@@ -134,7 +134,10 @@ private val PLUG = arrayOf("..KKKKKK......", "..KGGGGKKKKKK.", "KKKGGGGKWLLWK.",
 private val ZED = arrayOf("LLLL", "..L.", ".L..", "LLLL")
 private val HAT = arrayOf("....RRR....", "..RRRRRRWW.", ".RRRRRRRWW.", ".RRRRRRR...", "WWWWWWWWW..")
 
-enum class Mood { Home, Film, LostWifi, LostCable, Sleep }
+private val BOX = arrayOf("KKKKKKKKKKK", "K444W4W444K", "K222W2W222K", "K222W2W222K", "K222222222K", "K222222222K", "K222222222K", "K222222222K", "K222222222K", "KKKKKKKKKKK")
+
+/** [Push]: a box, to its left. */
+enum class Mood { Home, Film, LostWifi, LostCable, Sleep, Push }
 
 private val COLOURS = IntArray(128).also { all ->
     mapOf(
@@ -225,7 +228,8 @@ private class Puppet {
         val playing = play < PLAY
         val w = if (mood == Mood.Home) t - waved else 10f
         val h = t - hopped
-        val lift = if (playing) 0.75f * ease(play, 0.2f, 0.5f) * (1 - ease(play, PLAY - 0.6f, PLAY - 0.2f))
+        val push = mood == Mood.Push
+        val lift = if (push) 0.8f else if (playing) 0.75f * ease(play, 0.2f, 0.5f) * (1 - ease(play, PLAY - 0.6f, PLAY - 0.2f))
         else ease(w, 0.1f, 0.5f) * (1 - ease(w, 2.3f, 2.7f))
         val happy = w in 0.22f..2.5f || h in 0.05f..1.1f
         val up = if (h in 0f..0.5f) (5 * sin(PI * h / 0.5)).roundToInt() else 0
@@ -268,13 +272,14 @@ private class Puppet {
         if (lift > 0.02f) {
             val on = ease(w, 0.4f, 0.6f) * (1 - ease(w, 2.1f, 2.3f))
             // It hits the ball each time that comes near.
-            val swing = if (playing) -45 + 25 * cos(2 * PI.toFloat() * play) else 22 + 24 * on * sin(2 * PI.toFloat() * (w - 0.55f) / 0.52f)
+            val swing = if (push) -12 + 6 * sin(8 * t) else if (playing) -45 + 25 * cos(2 * PI.toFloat() * play) else 22 + 24 * on * sin(2 * PI.toFloat() * (w - 0.55f) / 0.52f)
             val a = Math.toRadians((-82 + (82 + swing) * lift).toDouble())
             val x = 8.5f - (8 + 4 * lift) * cos(a).toFloat()
             val y = 23.5f - (8 + 4 * lift) * sin(a).toFloat()
             limb(8.5f, 23.5f, (8.5f + x) / 2 - 1.5f * lift, (23.5f + y) / 2 + 2.2f * lift, x, y, 1.7f, 2.1f, if (lift > 0.6f) 'G' else 'M', 0f, up)
         }
         if (playing) ball(play)
+        if (push) stamp(BOX, -13, ART.size - BOX.size)
     }
 
     private fun ball(play: Float) {

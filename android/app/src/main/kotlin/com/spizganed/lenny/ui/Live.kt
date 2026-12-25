@@ -28,6 +28,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -40,8 +41,12 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,15 +57,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,6 +79,7 @@ import com.spizganed.lenny.Computer
 import com.spizganed.lenny.Controls
 import com.spizganed.lenny.Health
 import com.spizganed.lenny.Link
+import com.spizganed.lenny.Look
 import com.spizganed.lenny.Quality
 import com.spizganed.lenny.R
 import com.spizganed.lenny.Side
@@ -400,7 +411,8 @@ fun FlipButton(app: App, fill: Color, size: Dp = 48.dp) {
 @Composable
 private fun Dock(app: App, side: Side, open: String?, setOpen: (String?) -> Unit) {
     val p = LocalPalette.current
-    val all = tools(app, side)
+    val worn = app.worn
+    val all = tools(app, side) + Tool(LOOKS, R.drawable.ic_sparkles, listOf(""), 1, 0, worn == null, { this }, { this }, worn?.name.orEmpty())
     val shape = RoundedCornerShape(28.dp)
     Column(Modifier.fillMaxWidth().background(p.panel, shape).border(1.dp, p.border, shape).padding(8.dp)) {
         AnimatedContent(
@@ -412,7 +424,9 @@ private fun Dock(app: App, side: Side, open: String?, setOpen: (String?) -> Unit
             label = "tool",
         ) { name ->
             val tool = all.find { it.name == name }
-            if (tool == null) {
+            if (name == LOOKS) {
+                Looks(app, worn)
+            } else if (tool == null) {
                 Box(Modifier.fillMaxWidth())
             } else {
                 Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
@@ -443,6 +457,64 @@ private fun Dock(app: App, side: Side, open: String?, setOpen: (String?) -> Unit
         )
         Row(Modifier.fillMaxWidth()) {
             all.forEach { tool -> ToolButton(tool, open == tool.name, Modifier.weight(1f)) { setOpen(tool.name.takeIf { it != open }) } }
+        }
+    }
+}
+
+private const val LOOKS = "Looks"
+
+/** What was saved, and a place to save what is on now. */
+@Composable
+private fun Looks(app: App, worn: Look?) {
+    val p = LocalPalette.current
+    var name by remember { mutableStateOf<String?>(null) }
+    val typed = name
+    if (typed != null) {
+        val focus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { focus.requestFocus() }
+        fun save() {
+            typed.trim().takeIf { it.isNotEmpty() }?.let(app::saveLook)
+            name = null
+        }
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, bottom = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            BasicTextField(
+                typed, { name = it.take(16) }, Modifier.weight(1f).focusRequester(focus),
+                textStyle = Type.label.copy(color = p.text),
+                singleLine = true,
+                cursorBrush = SolidColor(p.accent),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { save() }),
+                decorationBox = { field ->
+                    if (typed.isEmpty()) Txt("A name, like Desk or Evening", Type.label, color = p.muted)
+                    field()
+                },
+            )
+            RoundButton(R.drawable.ic_x, "Cancel", size = 44.dp) { name = null }
+            RoundButton(R.drawable.ic_check, "Save", size = 44.dp) { save() }
+        }
+        return
+    }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(4.dp, 4.dp, 4.dp, 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        app.looks.forEach { look ->
+            val on = look == worn
+            Row(
+                Modifier.semantics { selected = on }.tap(depth = 0.94f) { app.wear(look) }
+                    .background(if (on) Cobalt else p.control, CircleShape).height(44.dp).padding(start = 18.dp, end = if (on) 4.dp else 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Txt(look.name, Type.label, lines = 1)
+                if (on) {
+                    Box(Modifier.semantics { contentDescription = "Remove ${look.name}" }.tap(depth = 0.88f) { app.dropLook(look) }.size(40.dp), Alignment.Center) {
+                        Icon(R.drawable.ic_x, p.text, 16.dp)
+                    }
+                }
+            }
+        }
+        if (worn == null) {
+            Row(
+                Modifier.tap(depth = 0.94f) { name = "" }.border(1.dp, p.border, CircleShape).height(44.dp).padding(horizontal = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) { Txt("Save this look", Type.label, color = p.accent) }
         }
     }
 }

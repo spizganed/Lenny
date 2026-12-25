@@ -6,18 +6,24 @@ import android.content.Context
 import android.content.Intent
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -35,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
@@ -157,7 +164,7 @@ fun AboutPage(app: App, back: () -> Unit, open: (Page) -> Unit) = Scrolling("Abo
 }
 
 @Composable
-fun NewsPage(updates: Updates, release: Release, back: () -> Unit) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
+fun NewsPage(updates: Updates, release: Release, cat: Boolean, back: () -> Unit) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
     val p = LocalPalette.current
     PageHead("New in ${release.version}", back)
     Txt(
@@ -170,8 +177,21 @@ fun NewsPage(updates: Updates, release: Release, back: () -> Unit) = Column(Modi
         100 -> "Installing"
         else -> "Downloading $done %"
     }
+    updates.progress?.let { done -> if (cat) Pusher(done) }
     PrimaryButton(label, null) { updates.install(release) }
     Txt("Lenny closes to update. Open it again when it is done.", Type.small, color = p.muted)
+}
+
+/** The cat pushes the new version along the line. */
+@Composable
+private fun Pusher(done: Int) = BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val p = LocalPalette.current
+    val way by animateFloatAsState(done / 100f, tween(700, easing = LinearEasing), label = "way")
+    val cat = 120.dp
+    // Its box is on the left. In a mirror it goes to the right.
+    Cat({ null }, joy = false, Modifier.offset((maxWidth - cat) * way).graphicsLayer { scaleX = -1f }, mood = Mood.Push)
+    Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(2.dp).background(p.border))
+    Box(Modifier.align(Alignment.BottomStart).width(cat + (maxWidth - cat) * way).height(2.dp).background(p.accent))
 }
 
 @Composable
