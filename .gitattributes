@@ -1,0 +1,2 @@
+# Files built into the apps must be the same on every system: CRLF broke the drawings of the cat on Windows.
+* text=auto eol=lf
