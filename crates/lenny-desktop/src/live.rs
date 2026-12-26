@@ -147,6 +147,21 @@ impl Lenny {
                             .on_click(cx.listener(move |this, _, _, cx| this.set(one(&id, to), cx))),
                     );
                 }
+                // Few enough for one button each.
+                if (1..=3).contains(&t.words.len()) && rest.auto {
+                    let names = std::iter::once("Auto".into()).chain(t.words).collect();
+                    let on = if t.auto { 0 } else { t.index + 1 };
+                    let picks = self.pick("choice", names, on, None, p, window, cx, move |this, i, cx| {
+                        let to = Value { auto: i == 0, value: i.saturating_sub(1) as f64 };
+                        this.set(one(&id, to), cx)
+                    });
+                    return col()
+                        .when(t.off, |el| el.opacity(0.35))
+                        .gap(px(4.))
+                        .py(px(4.))
+                        .child(txt(t.name, 13., 500, p.text))
+                        .child(picks);
+                }
                 // The brightness has no Auto of its own, only a middle.
                 let auto = (!t.auto || rest.auto && t.id != "ev").then(|| {
                     let next = if t.auto { Value { auto: false, value } } else { rest };

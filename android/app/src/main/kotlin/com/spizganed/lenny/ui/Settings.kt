@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.spizganed.lenny.App
 import com.spizganed.lenny.GITHUB
+import com.spizganed.lenny.LAMPS
 import com.spizganed.lenny.Quality
 import com.spizganed.lenny.R
 import com.spizganed.lenny.Release
@@ -95,6 +96,10 @@ fun SettingsPage(app: App, close: () -> Unit, guide: () -> Unit, open: (Page) ->
     }
     Card("Video on your PC") {
         Choice(R.drawable.ic_sparkles, "Quality", app.quality.about, Quality.entries, app.quality, Quality::label) { app.quality = it }
+        if (app.camera.side?.flicker == true) Choice(
+            R.drawable.ic_zap, "Lamp flicker", "Dark stripes under lamps? Europe, Africa and most of Asia have 50 Hz, the US 60 Hz",
+            listOf(0) + LAMPS, app.controls.lamps, { if (it == 0) "Auto" else "$it Hz" },
+        ) { app.control { copy(lamps = it) } }
         Toggle(R.drawable.ic_flip_horizontal_2, "Mirror", "Swap left and right", app.mirror) { app.mirror = it }
         Choice(R.drawable.ic_rotate_cw_square, "Rotate", "If the video is sideways on your PC", listOf(0, 90, 180, 270), app.rotate, { "$it°" }) { app.rotate = it }
         Toggle(R.drawable.ic_rotate_ccw, "Hold rotation", "The video stays as it is when you turn the phone", app.lockTurn) { app.lockTurn = it }

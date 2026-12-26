@@ -7,7 +7,8 @@ Rust side and the Kotlin side against the same bytes.
 ## Connections
 
 The phone opens two TLS 1.3 connections to port 47474 of the computer. Over USB it opens them to its own port 47474,
-which `adb reverse` carries to the computer.
+which `adb reverse` carries to the computer. USB tethering needs no adb: it is one more network, and `usb` in the `hello`
+says that it is a cable.
 
 - **Control:** a `u32` little-endian length (at most 256 KiB), then one JSON object with its type in `t`.
 - **Video:** first one control message, `video` with the session of the `welcome`. After it only video packets: a

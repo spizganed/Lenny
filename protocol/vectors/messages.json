@@ -1,6 +1,7 @@
 [
   {"t": "hello", "proto": 2, "id": "3f1c9a", "name": "Phone (3a)", "app": "2.0.0", "token": "q80AAAAAAAAAAAAAAAAAAA"},
   {"t": "hello", "proto": 2, "id": "3f1c9a", "name": "Zażółć 📷", "app": "2.0.0", "secret": "c2VjcmV0"},
+  {"t": "hello", "proto": 2, "id": "3f1c9a", "name": "Phone (3a)", "app": "2.0.2", "secret": "c2VjcmV0", "usb": true},
   {"t": "video", "session": "b7d2"},
   {"t": "status", "status": "live"},
   {"t": "status", "status": "camera_busy"},

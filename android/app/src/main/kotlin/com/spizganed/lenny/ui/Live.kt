@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -219,7 +220,7 @@ fun BoxScope.LiveControls(app: App, live: Boolean, sideways: Boolean, safe: Padd
             if (app.cat && !sideways) {
                 // It sits on the lenses. The canvas has more room at the right, for the tail.
                 val lost = (app.link as? Link.Live)?.takeIf { it.lost }
-                val mood = if (lost == null) Mood.Film else if (lost.to.hosts.first() == Computer.LOOPBACK) Mood.LostCable else Mood.LostWifi
+                val mood = if (lost == null) Mood.Film else if (lost.to.wired) Mood.LostCable else Mood.LostWifi
                 Cat(finger, joy = lost == null, Modifier.offset(9.dp, 12.dp), 1.5.dp, awake = !app.dark, mood = mood, tired = app.tired)
             }
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -517,9 +518,7 @@ private fun Looks(app: App, worn: Look?) {
             ) {
                 Txt(look.name, Type.label, lines = 1)
                 if (on) {
-                    Box(Modifier.semantics { contentDescription = "Remove ${look.name}" }.tap(depth = 0.88f) { app.dropLook(look) }.size(40.dp), Alignment.Center) {
-                        Icon(R.drawable.ic_x, p.text, 16.dp)
-                    }
+                    Remove(look) { app.dropLook(look) }
                 }
             }
         }
@@ -530,6 +529,25 @@ private fun Looks(app: App, worn: Look?) {
             ) { Txt("Save this look", Type.label, color = p.accent) }
         }
     }
+}
+
+/** Two taps, as [End]: there is no way back. */
+@Composable
+private fun Remove(look: Look, remove: () -> Unit) {
+    var sure by remember(look) { mutableStateOf(false) }
+    LaunchedEffect(sure) {
+        if (sure) {
+            delay(3000)
+            sure = false
+        }
+    }
+    Box(
+        Modifier
+            .semantics { contentDescription = if (sure) "Delete ${look.name} now" else "Delete ${look.name}" }
+            .tap(depth = 0.88f) { if (sure) remove() else sure = true }
+            .heightIn(min = 40.dp).widthIn(min = 40.dp).padding(horizontal = 10.dp),
+        Alignment.Center,
+    ) { if (sure) Txt("Delete?", Type.label, lines = 1) else Icon(R.drawable.ic_x, LocalPalette.current.text, 16.dp) }
 }
 
 @Composable

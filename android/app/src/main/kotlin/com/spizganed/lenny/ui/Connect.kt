@@ -1,5 +1,8 @@
 package com.spizganed.lenny.ui
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -52,6 +55,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
@@ -135,6 +139,10 @@ fun ConnectPanel(app: App, sees: Boolean, askCamera: () -> Unit, open: (Page) ->
             }
         }
         AnimatedVisibility(
+            app.plugged && app.link is Link.Off && app.computers.none { it.wired },
+            enter = expandVertically(spring(0.86f, 380f)) + fadeIn(), exit = shrinkVertically(spring(1f, 500f)) + fadeOut(),
+        ) { Cable() }
+        AnimatedVisibility(
             typing, enter = expandVertically(spring(0.86f, 380f)) + fadeIn(), exit = shrinkVertically(spring(1f, 500f)) + fadeOut(),
         ) {
             Address { typing = false; app.connect(it) }
@@ -171,13 +179,13 @@ private fun ComputerRow(pc: Computer, connecting: Link.Connecting?, onClick: () 
         Alignment.CenterVertically,
     ) {
         Box(Modifier.size(44.dp).background(p.control, RoundedCornerShape(14.dp)), Alignment.Center) {
-            Icon(if (pc.cable) R.drawable.ic_usb else R.drawable.ic_monitor, p.text)
+            Icon(if (pc.wired) R.drawable.ic_usb else R.drawable.ic_monitor, p.text)
         }
         Column(Modifier.weight(1f)) {
             Txt(pc.name, Type.label, lines = 1)
             AnimatedContent(busy, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(100)) }, label = "state") {
                 Txt(
-                    if (it) (if (connecting?.asked == true) "Allow this phone on your PC" else "Connecting. Tap to cancel") else if (pc.cable) "USB cable, the lowest delay" else "On this Wi-Fi",
+                    if (it) (if (connecting?.asked == true) "Allow this phone on your PC" else "Connecting. Tap to cancel") else if (pc.wired) "USB cable, the lowest delay" else "On this Wi-Fi",
                     Type.small, color = p.muted, lines = 1,
                 )
             }
@@ -187,6 +195,36 @@ private fun ComputerRow(pc: Computer, connecting: Link.Connecting?, onClick: () 
                 if (it) Spinner(p.accent, 20.dp) else Icon(R.drawable.ic_arrow_right, p.accent)
             }
         }
+    }
+}
+
+/** The cable is in, but no computer answers through it. USB tethering needs no developer options and no driver. */
+@Composable
+private fun Cable() {
+    val p = LocalPalette.current
+    val context = LocalContext.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(p.panel, RoundedCornerShape(24.dp))
+            .border(1.dp, p.border, RoundedCornerShape(24.dp))
+            .tap(depth = 0.98f) {
+                try {
+                    context.startActivity(Intent("android.settings.TETHER_SETTINGS"))
+                } catch (_: ActivityNotFoundException) {
+                    context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS))
+                }
+            }
+            .padding(start = 10.dp, end = 20.dp, top = 12.dp, bottom = 12.dp),
+        Arrangement.spacedBy(14.dp),
+        Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(44.dp).background(p.control, RoundedCornerShape(14.dp)), Alignment.Center) { Icon(R.drawable.ic_usb, p.text) }
+        Column(Modifier.weight(1f)) {
+            Txt("Use the cable", Type.label)
+            Txt("Tap, then turn on USB tethering. Without Wi-Fi, your PC may also use the mobile data of this phone", Type.small, color = p.muted)
+        }
+        Icon(R.drawable.ic_arrow_right, p.accent)
     }
 }
 

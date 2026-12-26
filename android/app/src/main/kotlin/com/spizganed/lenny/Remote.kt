@@ -17,6 +17,8 @@ val WHITES = listOf(
 
 private val Side.presets get() = WHITES.filter { it.first in whites }
 
+val LAMPS = listOf(50, 60)
+
 /** The longest exposure that still gives 30 pictures a second. */
 private const val LONGEST = 33_333_333L
 
@@ -40,6 +42,7 @@ fun Side.info(modes: List<Mode>): CameraInfo {
             if (closest > 0) add(range("focus", "Focus", 0, closest.tidy(), 0.05))
             if (presets.isNotEmpty()) add(Control("white", "Colour", true, "choice", options = presets.map { it.second }))
             if (light != null) add(range("kelvin", "Colour temperature", White.RANGE.first, White.RANGE.last, 50.0, true))
+            if (flicker) add(Control("lamps", "Lamp flicker", true, "choice", options = LAMPS.map { "$it Hz" }))
             if (torch) add(Control("torch", "Light", false, "toggle"))
             if (steadyLens || steadyCrop) add(Control("stabilize", "Steady picture", false, "toggle"))
         },
@@ -60,6 +63,7 @@ fun Side.values(c: Controls, nowIso: Int, nowShutter: Long, nowFocus: Float): Ma
     val warmth = c.kelvin ?: WHITES.find { it.first == c.white }?.third ?: 5500
     if (presets.isNotEmpty()) put("white", Value(auto, presets.indexOf(presets.minBy { abs(it.third - warmth) }).toDouble()))
     if (light != null) put("kelvin", Value(auto, warmth.toDouble()))
+    if (flicker) put("lamps", Value(c.lamps == 0, LAMPS.indexOf(c.lamps).coerceAtLeast(0).toDouble()))
     if (torch) put("torch", Value(false, if (c.torch) 1.0 else 0.0))
     if (steadyLens || steadyCrop) put("stabilize", Value(false, if (c.steady ?: steadyLens) 1.0 else 0.0))
 }
@@ -85,6 +89,7 @@ fun Controls.with(side: Side, id: String, v: Value, nowIso: Int, nowShutter: Lon
         else side.presets.getOrNull(v.value.toInt())?.let { copy(white = it.first, kelvin = null) }
         "kelvin" -> if (v.auto) copy(white = CameraMetadata.CONTROL_AWB_MODE_AUTO, kelvin = null)
         else side.light?.let { copy(kelvin = v.value.roundToInt().coerceIn(White.RANGE), white = CameraMetadata.CONTROL_AWB_MODE_AUTO) }
+        "lamps" -> if (side.flicker) copy(lamps = if (v.auto) 0 else LAMPS.getOrElse(v.value.toInt()) { 0 }) else null
         "torch" -> copy(torch = v.value != 0.0 && side.torch)
         "stabilize" -> copy(steady = v.value != 0.0)
         else -> null
@@ -94,6 +99,6 @@ fun Controls.with(side: Side, id: String, v: Value, nowIso: Int, nowShutter: Lon
 /** What does nothing now. [fast]: the high speed session, which keeps most things on Auto. */
 fun Controls.off(fast: Boolean) = when {
     fast -> listOf("iso", "shutter", "focus", "white", "kelvin")
-    iso != null -> listOf("ev")
+    iso != null -> listOf("ev", "lamps")
     else -> emptyList()
 }

@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import com.spizganed.lenny.ui.Theme
 import kotlinx.coroutines.Dispatchers
@@ -78,8 +79,13 @@ class App(private val context: Context) {
     val camera = Camera(context, measured)
     val stream = Stream(scope, camera, measured, changed = ::tell, notice = ::notice)
 
-    var controls by mutableStateOf(Controls())
-        private set
+    private var controlsState by mutableStateOf(Controls(lamps = prefs.getInt("lamps", 0)))
+    var controls
+        get() = controlsState
+        private set(v) {
+            if (v.lamps != controlsState.lamps) prefs.edit { putInt("lamps", v.lamps) }
+            controlsState = v
+        }
     private var linkState by mutableStateOf<Link>(Link.Off)
     var link
         get() = linkState
@@ -211,12 +217,16 @@ class App(private val context: Context) {
             prefs.edit { putBoolean("hinted", !v) }
         }
 
+    /** A cable to a computer is in. */
+    var plugged by mutableStateOf(false)
+        private set
     /** The battery is low, and nothing charges it. */
     var tired by mutableStateOf(false)
         private set
 
     init {
         stream.pick(quality)
+        camera.apply(controls)
         context.getSystemService(PowerManager::class.java).addThermalStatusListener {
             phone = phone.copy(thermal = it)
             stream.heat(it)
@@ -228,6 +238,12 @@ class App(private val context: Context) {
                 tired = level <= 15 && !phone.charging
             }
         }, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        // Hidden in the SDK, but every phone sends it. A charger is not "connected".
+        ContextCompat.registerReceiver(context, object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                plugged = i.getBooleanExtra("connected", false)
+            }
+        }, IntentFilter("android.hardware.usb.action.USB_STATE"), ContextCompat.RECEIVER_EXPORTED)
     }
 
     // ---- Camera ----
@@ -301,7 +317,7 @@ class App(private val context: Context) {
     fun use(side: Side) {
         stream.leave(side)
         camera.use(side)
-        controls = Controls(zoom = side.factor)
+        controls = Controls(zoom = side.factor, lamps = controls.lamps)
         camera.apply(controls)
         stream.apply()
         tell()
@@ -424,8 +440,8 @@ class App(private val context: Context) {
             for ((print, same) in found.groupBy { it.fingerprint!! }) {
                 val name = same.firstOrNull { it.name != "" }?.name ?: known().find { it.fingerprint == print }?.name ?: "Computer on the cable"
                 // The cable first: it has the lowest delay.
-                val hosts = same.flatMap { it.hosts }.distinct().sortedByDescending { it == Computer.LOOPBACK }
-                seen[print] = Computer(name, hosts, same.first().port, print) to now
+                val hosts = same.flatMap { it.hosts }.distinct().sortedByDescending { if (it == Computer.LOOPBACK) 2 else if (networks.wired(it)) 1 else 0 }
+                seen[print] = Computer(name, hosts, same.first().port, print, wired = networks.wired(hosts.first())) to now
             }
             seen.values.removeAll { now - it.second > 7000 }
             computers = seen.values.map { it.first }
@@ -512,11 +528,11 @@ class App(private val context: Context) {
                 val welcome = withContext(Dispatchers.IO) {
                     c.open(::hello) { scope.launch { if (connection === c) link = Link.Connecting(pc, asked = true) } }
                 }
-                pc = c.found
+                pc = c.found.copy(wired = networks.wired(c.found.hosts.first()))
                 remember(pc)
                 live = true
                 tries = 0
-                talk(c, welcome)
+                talk(c, pc, welcome)
             } catch (e: Failed) {
                 e.why
             } catch (e: IOException) {
@@ -531,7 +547,7 @@ class App(private val context: Context) {
             Journal.add("link ended: $why${if (toCable) ", over to the cable" else ""}")
             if (toCable) {
                 toCable = false
-                pc = pc.copy(hosts = (listOf(Computer.LOOPBACK) + pc.hosts).distinct())
+                pc = pc.copy(hosts = (listOf(Computer.LOOPBACK) + pc.hosts).distinct(), wired = true)
                 continue
             }
             when (why) {
@@ -558,18 +574,19 @@ class App(private val context: Context) {
         updates.version,
         pc.token,
         known().find { it.same(pc) }?.secret,
+        networks.wired(pc.hosts.first()),
     )
 
     /** Until the link ends, which throws. */
-    private suspend fun talk(c: Connection, welcome: Message.Welcome): Nothing = coroutineScope {
+    private suspend fun talk(c: Connection, pc: Computer, welcome: Message.Welcome): Nothing = coroutineScope {
         val video = withContext(Dispatchers.IO) { c.video(welcome.session) }
         ack = 0
         told = null
         toldHealth = null
         c.send(Message.Caps(camera.sides.map { it.info(stream.modes(it)) }))
-        link = Link.Live(c.found)
+        link = Link.Live(pc)
         turns.enable()
-        val cable = c.found.hosts.first() == Computer.LOOPBACK
+        val cable = pc.wired
         Journal.add("live over ${if (cable) "USB" else "the network"}, PC ${welcome.app} reads ${welcome.codecs}")
         stream.attach(video, welcome.codecs.mapNotNull { name -> Codec.entries.find { it.name.lowercase() == name } }, cable, c::close)
         tell()
@@ -704,7 +721,7 @@ class App(private val context: Context) {
     fun report(): String {
         val private = known() + computers + listOfNotNull((link as? Link.Live)?.to, (link as? Link.Connecting)?.to)
         val state = when (val l = link) {
-            is Link.Live -> "${if (l.lost) "lost" else "live"} over ${if (l.to.hosts.first() == Computer.LOOPBACK) "USB" else "the network"}, $latency ms"
+            is Link.Live -> "${if (l.lost) "lost" else "live"} over ${if (l.to.wired) "USB" else "the network"}, $latency ms"
             is Link.Connecting -> "connecting"
             Link.Off -> "off"
         }

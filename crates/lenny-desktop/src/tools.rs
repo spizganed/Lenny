@@ -15,6 +15,8 @@ pub struct Tool {
     pub shown: SharedString,
     pub off: bool,
     has_auto: bool,
+    /// The words of a choice, one per mark.
+    pub words: Vec<SharedString>,
     /// On or off: neither is a change away from Auto.
     pub toggle: bool,
 }
@@ -96,6 +98,7 @@ pub fn tool(c: &Control, state: &State) -> Option<Tool> {
         shown,
         off: state.off.contains(&c.id),
         has_auto: c.auto,
+        words: if matches!(c.kind, Kind::Choice { .. }) { names } else { vec![] },
         toggle: matches!(c.kind, Kind::Toggle),
     })
 }

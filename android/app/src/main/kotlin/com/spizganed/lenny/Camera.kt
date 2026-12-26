@@ -66,6 +66,9 @@ class Side(
     val whites = (get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES) ?: intArrayOf()).toSet()
     val light = White.of(chars)
     val orientation = get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+    /** It can be told how fast the lamps flicker. On Auto it finds out by itself, or not. */
+    val flicker = get(CameraCharacteristics.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES)?.toList().orEmpty()
+        .containsAll(listOf(CameraMetadata.CONTROL_AE_ANTIBANDING_MODE_50HZ, CameraMetadata.CONTROL_AE_ANTIBANDING_MODE_60HZ))
     /** The lens moves against the shake. The other way cuts the edges off, so it is off until asked for. */
     val steadyLens = CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON in
         (get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION) ?: intArrayOf())
@@ -109,8 +112,10 @@ data class Controls(
     val kelvin: Int? = null,
     /** `null`: only when the lens can do it without cutting the edges off. */
     val steady: Boolean? = null,
+    /** 50 or 60 Hz, the power of the place. 0: Auto. It stays when the camera changes. */
+    val lamps: Int = 0,
 ) {
-    val auto get() = this == Controls(zoom = zoom, torch = torch, steady = steady)
+    val auto get() = this == Controls(zoom = zoom, torch = torch, steady = steady, lamps = lamps)
 }
 
 /** A point of the sensor's frame in the picture after [turns] quarters clockwise, and then a mirror. */
@@ -457,6 +462,9 @@ class Camera(context: Context, private val measured: Measured) {
             b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, if (c.steady == true) CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON else CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
         }
         b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, c.ev)
+        if (side.flicker && c.lamps != 0) {
+            b.set(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE, if (c.lamps == 50) CameraMetadata.CONTROL_AE_ANTIBANDING_MODE_50HZ else CameraMetadata.CONTROL_AE_ANTIBANDING_MODE_60HZ)
+        }
         val point = c.point
         if (feed?.fast == null) { // The high speed session forces these to Auto.
             if (c.iso != null && c.shutter != null) {

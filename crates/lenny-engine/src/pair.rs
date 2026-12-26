@@ -109,7 +109,7 @@ mod tests {
 
     fn hello(token: Option<&str>, secret: Option<&str>) -> Hello {
         let (token, secret) = (token.map(Into::into), secret.map(Into::into));
-        Hello { proto: PROTOCOL, id: "a".into(), name: "Phone".into(), app: "2".into(), token, secret }
+        Hello { proto: PROTOCOL, id: "a".into(), name: "Phone".into(), app: "2".into(), token, secret, usb: false }
     }
 
     #[test]

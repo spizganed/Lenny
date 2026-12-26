@@ -177,7 +177,7 @@ impl Lenny {
         let usb = match &snap.usb {
             Usb::Ready { name } => fact(assets::USB, format!("{name} on USB"), p.live),
             Usb::Unauthorized => fact(assets::USB, "Allow USB debugging on the phone".into(), p.warn),
-            Usb::NoAdb => fact(assets::USB, "USB needs adb".into(), p.muted),
+            Usb::NoAdb => fact(assets::USB, "For a cable, turn on USB tethering".into(), p.muted),
             Usb::Nothing => fact(assets::USB, "No phone on USB".into(), p.muted),
         };
         let camera = match &snap.camera {

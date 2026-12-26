@@ -28,6 +28,8 @@ sealed interface Message {
     @Serializable @SerialName("hello")
     data class Hello(
         val proto: Int, val id: String, val name: String, val app: String, val token: String? = null, val secret: String? = null,
+        /** Over a cable that the PC sees as a network: USB tethering. */
+        val usb: Boolean = false,
     ) : Message
     @Serializable @SerialName("video") data class Video(val session: String) : Message
     @Serializable @SerialName("caps") data class Caps(val cameras: List<CameraInfo>) : Message
@@ -191,9 +193,9 @@ data class Computer(
     val token: String? = null,
     /** From the first pairing. */
     val secret: String? = null,
+    /** The first of [hosts] is over a cable: `adb reverse` ([LOOPBACK]) or USB tethering. */
+    val wired: Boolean = false,
 ) {
-    /** `adb reverse` brings the computer to the phone's own address. */
-    val cable get() = LOOPBACK in hosts
 
     /** Found by another way, or its address changed: still the same one. */
     fun same(other: Computer?) = other != null && if (fingerprint != null) fingerprint == other.fingerprint else hosts == other.hosts

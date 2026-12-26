@@ -235,10 +235,18 @@ impl Lenny {
     fn camera_lines(&mut self, snap: &Snapshot, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let out = snap.output;
         let send = |this: &mut Self, o: Output| this.engine.send(Command::Output(o));
-        let on = SIZES.iter().position(|s| (s.0, s.1) == (out.w, out.h)).unwrap_or(1);
+        let upright = out.h > out.w;
+        let turned = move |(w, h): (u32, u32), upright| if upright { (w.min(h), w.max(h)) } else { (w.max(h), w.min(h)) };
+        let on = SIZES.iter().position(|s| (s.0, s.1) == turned((out.w, out.h), false)).unwrap_or(1);
         let names = SIZES.map(|s| s.2.into()).into();
         let sizes = self.pick("size", names, on, Some(240.), p, window, cx, move |this, i, _| {
-            send(this, Output { w: SIZES[i].0, h: SIZES[i].1, ..out })
+            let (w, h) = turned((SIZES[i].0, SIZES[i].1), upright);
+            send(this, Output { w, h, ..out })
+        });
+        let names = vec!["Wide".into(), "Upright".into()];
+        let ways = self.pick("way", names, usize::from(upright), Some(240.), p, window, cx, move |this, i, _| {
+            let (w, h) = turned((out.w, out.h), i == 1);
+            send(this, Output { w, h, ..out })
         });
         let names = vec!["30 fps".into(), "60 fps".into()];
         let rate = self.pick("rate", names, usize::from(out.fps > 30), Some(240.), p, window, cx, move |this, i, _| {
@@ -261,7 +269,8 @@ impl Lenny {
             .child(state)
             .child(line("Size", "What other apps get, whatever the phone sends", p).child(sizes))
             .child(line("Frame rate", "", p).child(rate))
-            .child(line("Upright phone", "Black bars show all of the picture. Fill cuts it", p).child(shape))
+            .child(line("Shape", "Calls want wide. Upright is 9:16, for TikTok, Reels and Shorts", p).child(ways))
+            .child(line(if upright { "Sideways phone" } else { "Upright phone" }, "Black bars show all of the picture. Fill cuts it", p).child(shape))
     }
 
     /// Some people have many: a list that opens, and scrolls by itself.

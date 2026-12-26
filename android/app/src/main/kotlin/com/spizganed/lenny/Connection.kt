@@ -136,7 +136,7 @@ class Connection(
         val results = LinkedBlockingQueue<Result<Line>>()
         pc.hosts.forEach { host ->
             thread(name = "dial") {
-                if (pc.cable && host != Computer.LOOPBACK) Thread.sleep(200) // the cable has the lowest delay
+                if (pc.wired && host != pc.hosts.first()) Thread.sleep(200) // the cable has the lowest delay
                 results += runCatching { line(host, pc.fingerprint) }
             }
         }

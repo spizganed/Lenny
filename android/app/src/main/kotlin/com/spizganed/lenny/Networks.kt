@@ -2,6 +2,7 @@ package com.spizganed.lenny
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.InetAddresses
 import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
 import android.system.Os
@@ -76,6 +77,18 @@ class Networks(context: Context) {
         return found
     }
 
+    /** [host] is at the other end of a USB cable: `adb reverse`, or the network that USB tethering makes. */
+    fun wired(host: String): Boolean {
+        if (host == Computer.LOOPBACK) return true
+        val to = try {
+            InetAddresses.parseNumericAddress(host).address
+        } catch (_: IllegalArgumentException) {
+            return false
+        }
+        return NetworkInterface.getNetworkInterfaces().asSequence().filter { USB.containsMatchIn(it.name) }
+            .flatMap { it.interfaceAddresses }.any { near(it.address.address, to, it.networkPrefixLength.toInt()) }
+    }
+
     private fun ask(broadcast: InetAddress): DatagramSocket? {
         val socket = DatagramSocket()
         return try {
@@ -97,6 +110,8 @@ class Networks(context: Context) {
     }
 
     private companion object {
+        /** The names that the kernels of phones give to USB tethering. */
+        val USB = Regex("^(rndis|usb|ncm|ecm)\\d")
         val PROBE = "LENNY?$PROTOCOL".toByteArray()
     }
 }

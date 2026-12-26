@@ -17,33 +17,57 @@ impl Frame<'_> {
     }
 }
 
-/// Copies the frame of size `from` into NV12 planes of size `to` without gaps between the rows.
+/// The largest size of the shape `from` in `to`. A row or two of difference does not count.
+fn inside(from: (u32, u32), to: (u32, u32)) -> (usize, usize) {
+    let (fw, fh, tw, th) = (u64::from(from.0), u64::from(from.1), u64::from(to.0), u64::from(to.1));
+    let (w, h) = if fw * th > fh * tw { (tw, tw * fh / fw) } else { (th * fw / fh, th) };
+    let near = |a: u64, b: u64| if a + 4 > b { b } else { (a & !1).max(2) };
+    (near(w, tw) as usize, near(h, th) as usize)
+}
+
+/// Copies the frame of size `from` into NV12 planes of size `to` without gaps between the rows. Another shape gets
+/// black bars.
 pub(crate) fn fit(frame: &Frame, from: (u32, u32), to: (u32, u32), y: &mut [u8], uv: &mut [u8]) {
     let (w, h) = (from.0 as usize, from.1 as usize);
     let (tw, th) = (to.0 as usize, to.1 as usize);
-    if from == to {
-        for (src, stride, dst) in [(frame.y, frame.y_stride, y), (frame.uv, frame.uv_stride, uv)] {
-            for (src, dst) in src.chunks(stride).zip(dst.chunks_exact_mut(w)) {
-                dst.copy_from_slice(&src[..w]);
+    let (iw, ih) = inside(from, to);
+    if (iw, ih) != (tw, th) {
+        y.fill(16);
+        uv.fill(128);
+    }
+    // Even, for the colours.
+    let (left, top) = ((tw - iw) / 4 * 2, (th - ih) / 4 * 2);
+    let (y, uv) = (&mut y[top * tw + left..], &mut uv[top / 2 * tw + left..]);
+    if (w, h) == (iw, ih) {
+        for (src, stride, dst, rows) in [(frame.y, frame.y_stride, y, h), (frame.uv, frame.uv_stride, uv, h / 2)] {
+            for (src, dst) in src.chunks(stride).zip(dst.chunks_mut(tw)).take(rows) {
+                dst[..w].copy_from_slice(&src[..w]);
             }
         }
     } else {
-        scale::<1>(frame.y, frame.y_stride, (w, h), y, (tw, th));
-        scale::<2>(frame.uv, frame.uv_stride, (w / 2, h / 2), uv, (tw / 2, th / 2));
+        scale::<1>(frame.y, frame.y_stride, (w, h), y, tw, (iw, ih));
+        scale::<2>(frame.uv, frame.uv_stride, (w / 2, h / 2), uv, tw, (iw / 2, ih / 2));
     }
 }
 
 /// Bilinear, for `N` bytes per pixel.
-fn scale<const N: usize>(src: &[u8], stride: usize, (w, h): (usize, usize), dst: &mut [u8], (tw, th): (usize, usize)) {
+fn scale<const N: usize>(
+    src: &[u8],
+    stride: usize,
+    (w, h): (usize, usize),
+    dst: &mut [u8],
+    dst_stride: usize,
+    (tw, th): (usize, usize),
+) {
     // The source position of the middle of a pixel, in 1/256 pixel.
     let at = |i: usize, from: usize, to: usize| {
         let p = (((2 * i + 1) * from * 128) / to).saturating_sub(128);
         (p / 256, (p / 256 + 1).min(from - 1), p % 256)
     };
-    for (ty, row) in dst.chunks_exact_mut(tw * N).take(th).enumerate() {
+    for (ty, row) in dst.chunks_mut(dst_stride).take(th).enumerate() {
         let (y0, y1, fy) = at(ty, h, th);
         let (top, bottom) = (&src[y0 * stride..][..w * N], &src[y1 * stride..][..w * N]);
-        for (tx, out) in row.as_chunks_mut::<N>().0.iter_mut().enumerate() {
+        for (tx, out) in row[..tw * N].as_chunks_mut::<N>().0.iter_mut().enumerate() {
             let (x0, x1, fx) = at(tx, w, tw);
             for (c, out) in out.iter_mut().enumerate() {
                 let mix = |row: &[u8]| row[x0 * N + c] as usize * (256 - fx) + row[x1 * N + c] as usize * fx;
@@ -94,12 +118,31 @@ mod tests {
     fn scaling_keeps_flat_areas_and_channels() {
         let (sy, suv) = (vec![100; 48 * 26], [40u8, 200].repeat(24 * 13));
         let frame = Frame { y: &sy, y_stride: 48, uv: &suv, uv_stride: 48 };
-        for (w, h) in [(32, 18), (72, 40), (2, 2)] {
+        for (w, h) in [(24, 14), (72, 40), (2, 2)] {
             let (mut y, mut uv) = (vec![0; w * h], vec![0; w * h / 2]);
             fit(&frame, (48, 26), (w as u32, h as u32), &mut y, &mut uv);
             assert!(y.iter().all(|&v| v == 100));
             assert!(uv.chunks(2).all(|v| v == [40, 200]));
         }
+    }
+
+    #[test]
+    fn another_shape_gets_bars() {
+        let frame = Frame { y: &[200; 32 * 18], y_stride: 32, uv: &[90; 32 * 9], uv_stride: 32 };
+        // Smaller, and in the same size: two ways through the code.
+        for (w, h, bar) in [(16, 32, 11), (32, 64, 22)] {
+            let (mut y, mut uv) = (vec![0; w * h], vec![0; w * h / 2]);
+            fit(&frame, (32, 18), (w as u32, h as u32), &mut y, &mut uv);
+            let lit = |plane: &[u8], v| plane.chunks(w).map(|row| row.iter().all(|&p| p == v)).collect::<Vec<_>>();
+            let rows = lit(&y, 200);
+            assert_eq!(rows.iter().filter(|&&r| r).count(), 18 * w / 32 / 2 * 2, "{w}x{h}");
+            assert!(rows.iter().position(|&r| r).is_some_and(|at| at.is_multiple_of(2) && at.abs_diff(bar) <= 1));
+            assert_eq!(lit(&uv, 90).iter().filter(|&&r| r).count(), 18 * w / 32 / 2);
+            assert!(y[..w].iter().all(|&v| v == 16) && uv[..w].iter().all(|&v| v == 128));
+        }
+        // 1366x768 is 16:9 for people.
+        assert_eq!(inside((1920, 1080), (1366, 768)), (1366, 768));
+        assert_eq!(inside((1080, 1920), (1920, 1080)), (606, 1080));
     }
 
     #[test]

@@ -77,6 +77,9 @@ pub struct Hello {
     /// From the `welcome` of the first pairing with this PC.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub secret: Option<String>,
+    /// Over a cable that this PC sees as a network: USB tethering.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub usb: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

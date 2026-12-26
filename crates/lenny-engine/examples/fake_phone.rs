@@ -64,6 +64,7 @@ impl Options {
                 app: "2.0.0".into(),
                 token: None,
                 secret: None,
+                usb: false,
             },
             mode: Mode { w: 1920, h: 1080, fps: 30 },
             kbps: 12_000,

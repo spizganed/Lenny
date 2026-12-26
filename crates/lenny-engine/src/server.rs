@@ -114,7 +114,7 @@ fn greet(shared: &Arc<Shared>, mut reader: Reader, hello: Hello, from: IpAddr, p
     let session = Arc::new(Session::new(reader.conn.clone(), &hello, from));
     log::info!(
         "{session} says hello over {}: app {}, protocol {}, token {}, secret {}",
-        way(from),
+        if session.usb { "USB" } else { "the network" },
         short(&hello.app, 32),
         hello.proto,
         hello.token.is_some(),
@@ -262,7 +262,7 @@ impl Session {
             id: hello.id.clone(),
             name: hello.name.clone(),
             // `adb reverse` arrives from this computer.
-            usb: from.is_loopback(),
+            usb: hello.usb || from.is_loopback(),
             key: pair::random(16),
             conn,
             has_video: AtomicBool::new(false),
