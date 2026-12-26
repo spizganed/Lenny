@@ -1,12 +1,13 @@
 package com.spizganed.lenny.ui
 
+import android.graphics.SurfaceTexture
+import android.view.TextureView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.AndroidEmbeddedExternalSurface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -40,14 +41,13 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.spizganed.lenny.App
 import com.spizganed.lenny.Camera
 import com.spizganed.lenny.Side
 import com.spizganed.lenny.toFrame
 import com.spizganed.lenny.upright
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -86,21 +86,26 @@ fun Stage(app: App, allowed: Boolean, live: Boolean, modifier: Modifier = Modifi
                 }
             when {
                 scene -> TestPicture(picture)
-                allowed -> AndroidEmbeddedExternalSurface(picture, surfaceSize = IntSize(Camera.PREVIEW.width, Camera.PREVIEW.height)) {
-                    onSurface { surface, _, _ ->
-                        camera.preview(surface)
-                        try {
-                            awaitCancellation()
-                        } finally {
-                            camera.preview(null)
-                        }
-                    }
-                }
+                allowed -> AndroidView({ TextureView(it).apply { surfaceTextureListener = Preview(camera) } }, picture)
             }
             if (app.grid) Grid()
             FocusMark(app, rotation)
         }
     }
+}
+
+private class Preview(private val camera: Camera) : TextureView.SurfaceTextureListener {
+    override fun onSurfaceTextureAvailable(t: SurfaceTexture, w: Int, h: Int) {
+        camera.preview(t)
+    }
+
+    override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean {
+        camera.preview(null)
+        return true
+    }
+
+    override fun onSurfaceTextureSizeChanged(t: SurfaceTexture, w: Int, h: Int) {}
+    override fun onSurfaceTextureUpdated(t: SurfaceTexture) {}
 }
 
 /** Quarters clockwise from the frame to the picture on this screen. */

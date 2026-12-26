@@ -104,7 +104,7 @@ fun SettingsPage(app: App, close: () -> Unit, guide: () -> Unit, open: (Page) ->
         Toggle(R.drawable.ic_activity, "Stats", "Speed, frames and resolution on the camera view", app.stats) { app.stats = it }
         Toggle(R.drawable.ic_moon, "Dim the screen", "Goes black after a minute. The camera stays on", app.idleDark) { app.idleDark = it }
     }
-    UpdateCard(app.updates, open)
+    if (app.updates.possible) UpdateCard(app.updates, open)
     HelpCard(app, guide, open)
 }
 

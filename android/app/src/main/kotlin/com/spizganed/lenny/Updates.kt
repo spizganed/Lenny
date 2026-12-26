@@ -56,6 +56,8 @@ class Updates(
     val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
     var state by mutableStateOf<Update>(Update.Unknown)
         private set
+    /** A dev build has another package name: Android refuses the release as its update. */
+    val possible = !context.packageName.endsWith(".dev")
     private var dailyState by mutableStateOf(prefs.getBoolean("updates", true))
     var daily
         get() = dailyState
@@ -77,7 +79,7 @@ class Updates(
         ContextCompat.registerReceiver(context, object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) = installed(i)
         }, IntentFilter(ACTION), ContextCompat.RECEIVER_NOT_EXPORTED)
-        scope.launch {
+        if (possible) scope.launch {
             while (true) {
                 val gone = System.currentTimeMillis() - prefs.getLong("looked", 0)
                 // A clock that went back counts too.
