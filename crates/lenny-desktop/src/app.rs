@@ -456,7 +456,8 @@ impl Render for Lenny {
         if !roams {
             self.cat.update(cx, |c, _| c.leave());
         }
-        let frame_t = self.springs.to("frame-bar", if self.framing { 1. } else { 0. }, Motion::PART, window);
+        let frame_on = self.framing && is_live_ok;
+        let frame_t = self.springs.to("frame-bar", if frame_on { 1. } else { 0. }, Motion::PART, window);
         let hud_on = !self.framing && panel < 0.05 && is_live_ok && w >= 420.;
         let hud_t = self.springs.to("hud", if hud_on { 1. } else { 0. }, Motion::PART, window);
         let badge_on = !self.framing && panel >= 0.05 && snap.crop != lenny_engine::Crop::default() && is_live_ok;

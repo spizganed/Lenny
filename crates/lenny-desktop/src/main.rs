@@ -25,7 +25,7 @@ use std::sync::Arc;
 use async_channel::Receiver;
 use background::Ask;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, px, size};
+use gpui_kit::{App, Bounds, QuitMode, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, px, size};
 use lenny_engine::Engine;
 
 fn main() {
@@ -52,7 +52,9 @@ fn main() {
     }
     let real = demo.is_none();
     let hidden = std::env::args().any(|a| a == background::HIDDEN);
-    gpui_kit::application().with_assets(assets::Assets).run(move |cx: &mut App| {
+    // `on_window_closed` below decides: Lenny can stay in the tray.
+    let app = gpui_kit::application().with_assets(assets::Assets).with_quit_mode(QuitMode::Explicit);
+    app.run(move |cx: &mut App| {
         gpui_kit::init(cx);
         look::fonts(cx);
         let (tx, wakes) = async_channel::bounded(1);

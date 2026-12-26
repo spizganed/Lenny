@@ -16,6 +16,8 @@ const RUNNING: &str = "lenny.running";
 const RECORD: &str = "last-crash.json";
 /// Enough for the backtrace of a panic.
 const LINES: usize = 60;
+/// A panic in a callback of the system leaves a second one behind it, with a backtrace of its own.
+const SEARCHED: usize = 4 * LINES;
 
 static LOG: OnceLock<File> = OnceLock::new();
 
@@ -27,7 +29,7 @@ pub struct Crash {
     pub version: String,
     /// What the crash left in the log.
     pub line: String,
-    /// The end of the log at that time.
+    /// The log up to that line.
     pub log: String,
 }
 
@@ -81,9 +83,11 @@ fn record(dir: &Path, pid: &str, version: &str) -> Option<String> {
     // A crash can cut a char in two.
     let log = String::from_utf8_lossy(&std::fs::read(&path).ok()?).into_owned();
     let lines: Vec<&str> = log.lines().collect();
-    let tail = &lines[lines.len().saturating_sub(LINES)..];
     let key = format!("crash: pid {pid} ");
-    let line = tail.iter().rev().find_map(|l| Some(l[l.find(&key)?..].to_string()))?;
+    // The first one is the cause.
+    let (at, line) = (lines.len().saturating_sub(SEARCHED)..lines.len())
+        .find_map(|i| Some((i, lines[i][lines[i].find(&key)?..].to_string())))?;
+    let tail = &lines[(at + 1).saturating_sub(LINES)..=at];
     let crash = Crash {
         time: std::fs::metadata(&path)
             .and_then(|m| m.modified())
@@ -251,12 +255,13 @@ mod tests {
         assert!(!dir.join(RECORD).exists());
 
         std::fs::write(&running, "42 2.0.0").unwrap();
-        std::fs::write(dir.join(crate::log::FILE), "one\ncrash: pid 42 signal 11\nmore\n").unwrap();
+        std::fs::write(dir.join(crate::log::FILE), "one\ncrash: pid 42 signal 11\nmore\ncrash: pid 42 cannot unwind\n")
+            .unwrap();
         let (guard, last) = begin(dir);
         assert_eq!(last.unwrap(), "crash: pid 42 signal 11");
         let crash: Crash = serde_json::from_slice(&std::fs::read(dir.join(RECORD)).unwrap()).unwrap();
         assert_eq!((&*crash.version, &*crash.line), ("2.0.0", "crash: pid 42 signal 11"));
-        assert!(crash.time.ends_with("UTC") && crash.log.ends_with("more"));
+        assert!(crash.time.ends_with("UTC") && crash.log == "one\ncrash: pid 42 signal 11");
 
         // A second Lenny does not take the mark of the first.
         assert!(begin(dir).0.0.is_none());

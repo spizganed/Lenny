@@ -60,7 +60,9 @@ pub fn listen(shared: &Arc<Shared>, listener: &TcpListener) {
         let shared = shared.clone();
         let _ = thread::Builder::new().name("phone".into()).spawn(move || {
             if let Err(e) = first_message(&shared, tcp, from.ip(), place) {
-                log::info!("a connection over {} ended early: {e}", way(from.ip()));
+                // A phone near by looks every 3 seconds if Lenny is there. That must not fill the log.
+                let level = if e.kind() == io::ErrorKind::UnexpectedEof { log::Level::Debug } else { log::Level::Info };
+                log::log!(level, "a connection over {} ended early: {e}", way(from.ip()));
             }
         });
     }

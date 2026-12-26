@@ -20,7 +20,8 @@ use crate::play::{Play, Pose, Thing, Toy};
 use crate::puppet::{H, LEFT, Mood, Puppet, TOP, W};
 use crate::stage::Rect;
 
-const FRAME: Duration = Duration::from_millis(16);
+/// Windows wakes only each 15.6 ms: a wait of 16 would take two of these, and the cat would run at 36 fps.
+const FRAME: Duration = Duration::from_millis(if cfg!(windows) { 10 } else { 16 });
 /// Sitting still: blinking and looking around does not need 60 fps.
 const SIT: Duration = Duration::from_millis(50);
 /// Nobody draws it: look again after this time.
@@ -108,22 +109,25 @@ impl Cat {
     pub fn new(engine: Arc<dyn Engine>, cx: &mut Context<Self>) -> Self {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
         cx.spawn(async move |this, cx| {
-            let mut last = Instant::now();
+            let (mut last, mut missed) = (Instant::now(), 0);
             loop {
                 let wait = this.update(cx, |this, cx| {
-                    let dt = last.elapsed().as_secs_f32().min(0.1);
                     // In a call it moves also when the window is hidden.
                     let seen = this.drawn || this.in_call && this.yard.is_some();
                     if !seen {
-                        return REST;
+                        // One late frame is not the end: the cat would stop in the middle of a jump.
+                        missed += 1;
+                        return if missed > 6 { REST } else { FRAME };
                     }
+                    missed = 0;
+                    let dt = last.elapsed().as_secs_f32().min(0.1);
+                    last = Instant::now();
                     if this.step(dt, cx) {
                         this.drawn = false;
                         cx.notify();
                     }
                     if this.yard.is_some() { FRAME } else { SIT }
                 });
-                last = Instant::now();
                 let Ok(wait) = wait else { break };
                 cx.background_executor().timer(wait).await;
             }
@@ -230,7 +234,8 @@ impl Cat {
     pub fn leave(&mut self) {
         if let Some(yard) = self.yard.take() {
             yard.laser.set(false);
-            (self.play.toy, self.menu, self.pressed) = (Toy::None, false, None);
+            (self.menu, self.pressed) = (false, None);
+            self.play.take(Toy::None, Rect::default());
             self.play.drop();
             self.hide();
         }
@@ -256,10 +261,11 @@ impl Cat {
         cx.notify();
     }
 
-    /// Takes the toys away. False: there were none.
+    /// Takes the toys away. False: there were none, or only those that the cat found itself.
     pub fn calm(&mut self, cx: &mut Context<Self>) -> bool {
-        let had = self.menu || self.play.toy != Toy::None;
-        (self.menu, self.play.toy) = (false, Toy::None);
+        let had = self.menu || self.play.toy != Toy::None && !self.play.auto;
+        self.menu = false;
+        self.play.take(Toy::None, Rect::default());
         cx.emit(Changed);
         cx.notify();
         had
@@ -272,7 +278,7 @@ impl Cat {
     }
 
     fn take(&mut self, toy: Toy, cx: &mut Context<Self>) {
-        let toy = if self.play.toy == toy { Toy::None } else { toy };
+        let toy = if self.play.toy == toy && !self.play.auto { Toy::None } else { toy };
         if let Some(yard) = &self.yard {
             self.play.take(toy, yard.seen.get());
         }

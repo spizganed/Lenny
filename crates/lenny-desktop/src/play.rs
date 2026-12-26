@@ -144,7 +144,7 @@ pub struct Play {
     /// Seconds of quiet sitting before it entertains itself.
     idle_next: f32,
     /// The current toy was picked by the cat itself.
-    auto: bool,
+    pub auto: bool,
     /// A spot on the floor it decided to walk to.
     stroll: Option<f32>,
     seed: u32,
@@ -722,6 +722,8 @@ mod tests {
         play.drop();
         (0..400).for_each(|_| _ = play.step(DT, AREA, None));
         assert!(play.inside.is_some(), "back into the box");
+        play.take(Toy::None, Rect::default());
+        assert_eq!(play.sunk(), None, "no box, so it stands on the floor");
     }
 
     #[test]
