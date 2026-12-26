@@ -46,7 +46,7 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates curl build-essential nasm pkg-config xz-utils \
+            ca-certificates curl build-essential nasm patchelf pkg-config xz-utils \
             libva-dev libdrm-dev gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
