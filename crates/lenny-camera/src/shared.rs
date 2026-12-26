@@ -13,13 +13,30 @@ pub const CLSID: u128 = 0xd5151381_a8c8_4da5_a0fe_bd1418ba5191;
 /// Attribute of the virtual camera with the SID of the user that created it.
 pub const OWNER: u128 = 0x92e741a0_337b_42a1_ade7_15d6e82672de;
 
+/// Attribute of the virtual camera: 1 when upright formats come first.
+pub const UPRIGHT: u128 = 0x3c1f0a5e_6d0b_4b7e_9a39_58c2f7d1e604;
+
+const WIDE: usize = 4;
 /// What the camera offers. Apps that do not choose take the first.
-pub const FORMATS: [Format; 4] = [
+pub const FORMATS: [Format; 8] = [
     Format { w: 1920, h: 1080, fps: 30 },
     Format { w: 1920, h: 1080, fps: 60 },
     Format { w: 1280, h: 720, fps: 30 },
     Format { w: 1280, h: 720, fps: 60 },
+    Format { w: 1080, h: 1920, fps: 30 },
+    Format { w: 1080, h: 1920, fps: 60 },
+    Format { w: 720, h: 1280, fps: 30 },
+    Format { w: 720, h: 1280, fps: 60 },
 ];
+
+/// [`FORMATS`] in the order for this camera.
+pub fn formats(upright: bool) -> [Format; 8] {
+    let mut all = FORMATS;
+    if upright {
+        all.rotate_left(WIDE);
+    }
+    all
+}
 
 const MAGIC: u32 = u32::from_le_bytes(*b"LNNY");
 /// Change it with every change of the layout. It is also in the name, so an old DLL and a new app never meet.

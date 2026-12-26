@@ -34,9 +34,11 @@ pub fn open(name: &str, format: Format) -> std::result::Result<Box<dyn Camera>, 
     }
     let sid = user().map_err(explain)?;
     let owner = HSTRING::from(&sid);
+    let upright = u32::from(format.h > format.w);
     with_camera(name, move |camera| unsafe {
+        // Windows takes new attributes also when the camera exists already. Apps see the new order when they open it.
         camera.SetString(&GUID::from_u128(shared::OWNER), &owner)?;
-        // Without effect if the camera exists already.
+        camera.SetUINT32(&GUID::from_u128(shared::UPRIGHT), upright)?;
         camera.Start(None)
     })
     .map_err(explain)?;

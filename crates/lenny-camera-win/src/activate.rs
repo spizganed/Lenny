@@ -3,7 +3,7 @@
 use std::ffi::c_void;
 use std::sync::{Mutex, PoisonError};
 
-use lenny_camera::shared::OWNER;
+use lenny_camera::shared::{OWNER, UPRIGHT};
 use windows::Win32::Foundation::{CLASS_E_NOAGGREGATION, E_NOTIMPL, E_POINTER};
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
@@ -58,7 +58,10 @@ impl IMFActivate_Impl for Activate_Impl {
                 None => {
                     let attributes = new_attributes()?;
                     unsafe { self.store.CopyAllItems(&attributes)? };
-                    Source::create(attributes, self.owner())?
+                    {
+                        let upright = unsafe { self.store.GetUINT32(&GUID::from_u128(UPRIGHT)) }.is_ok_and(|v| v == 1);
+                        Source::create(attributes, self.owner(), upright)?
+                    }
                 }
             };
             unsafe { source.insert(current).query(iid, out) }.ok()

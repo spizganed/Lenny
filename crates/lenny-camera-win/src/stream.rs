@@ -5,7 +5,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use lenny_camera::Format;
-use lenny_camera::shared::{FORMATS, Target};
+use lenny_camera::shared::Target;
 use windows::Win32::Foundation::{E_UNEXPECTED, S_OK};
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
@@ -55,12 +55,17 @@ struct State {
 }
 
 impl Stream {
-    pub fn new(descriptor: IMFStreamDescriptor, attributes: IMFAttributes, owner: Option<String>) -> Result<Self> {
+    pub fn new(
+        descriptor: IMFStreamDescriptor,
+        attributes: IMFAttributes,
+        owner: Option<String>,
+        format: Format,
+    ) -> Result<Self> {
         let state = State {
             run: 0,
             running: false,
             shutdown: false,
-            format: FORMATS[0],
+            format,
             requests: VecDeque::with_capacity(REQUESTS),
             source: None,
         };

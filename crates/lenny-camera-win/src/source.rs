@@ -4,7 +4,7 @@ use std::ffi::c_void;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use lenny_camera::Format;
-use lenny_camera::shared::FORMATS;
+use lenny_camera::shared::{FORMATS, formats};
 use windows::Win32::Foundation::{E_NOTIMPL, E_OUTOFMEMORY, E_POINTER, ERROR_SET_NOT_FOUND, S_OK};
 use windows::Win32::Media::KernelStreaming::{IKsControl, IKsControl_Impl, KSIDENTIFIER, PINNAME_VIDEO_CAPTURE};
 use windows::Win32::Media::MediaFoundation::*;
@@ -73,8 +73,9 @@ fn chosen(descriptor: &IMFStreamDescriptor) -> Result<Format> {
 }
 
 impl Source {
-    pub fn create(attributes: IMFAttributes, owner: Option<String>) -> Result<IMFMediaSourceEx> {
-        let types = FORMATS.iter().map(|&f| media_type(f).map(Some)).collect::<Result<Vec<_>>>()?;
+    pub fn create(attributes: IMFAttributes, owner: Option<String>, upright: bool) -> Result<IMFMediaSourceEx> {
+        let order = formats(upright);
+        let types = order.iter().map(|&f| media_type(f).map(Some)).collect::<Result<Vec<_>>>()?;
         let stream_attributes = new_attributes()?;
         let (descriptor, presentation, queue) = unsafe {
             let descriptor = MFCreateStreamDescriptor(0, &types)?;
@@ -90,7 +91,7 @@ impl Source {
             presentation.SelectStream(0)?;
             (descriptor, presentation, MFCreateEventQueue()?)
         };
-        let stream = ComObject::new(Stream::new(descriptor, stream_attributes, owner)?);
+        let stream = ComObject::new(Stream::new(descriptor, stream_attributes, owner, order[0])?);
         let source: IMFMediaSourceEx =
             Self { queue, attributes, presentation, stream: stream.clone(), state: Mutex::default() }.into();
         stream.set_source(source.cast()?);
