@@ -33,7 +33,8 @@ make -C "$work/nvcodec" PREFIX="$work/deps" install
 hwaccels=h264_nvdec,hevc_nvdec
 if [ "$os" = linux ]; then
     hwaccels+=,h264_vaapi,hevc_vaapi
-    flags=(--enable-vaapi --enable-libdrm)
+    # -lenny: libavcodec-lenny.so never clashes with a distro FFmpeg.
+    flags=(--enable-vaapi --enable-libdrm --extra-cflags=-fPIC --build-suffix=-lenny)
 else
     # The d3d11va2 ones live in objects that only the d3d11va ones build.
     hwaccels+=,h264_d3d11va,h264_d3d11va2,hevc_d3d11va,hevc_d3d11va2
@@ -68,8 +69,20 @@ printf 'ffmpeg 9.1, nv-codec-headers n12.1.14.0\nconfigure: %s\n' "${configure[*
 cp "$work"/dl/* "$self" "$out/BUILDINFO" "$out/source/"
 
 if [ "$os" = windows ]; then
+    x86_64-w64-mingw32-strip --strip-unneeded "$out"/bin/*.dll
+    rm -rf "$out/share" "$out"/lib/*.dll.a "$out"/lib/*.def
     mv "$out"/bin/*.lib "$out/lib/" # ffmpeg-sys-next reads FFMPEG_DIR/lib
 else
+    for f in "$out"/lib/*.so.*.*.*; do
+        strip --strip-unneeded "$f"
+        if command -v patchelf >/dev/null 2>&1; then
+            patchelf --set-rpath '$ORIGIN' "$f"
+        fi
+    done
     # The build works from any folder.
     sed -i "s#$out#\${pcfiledir}/../..#g" "$out"/lib/pkgconfig/*.pc
+    # ffmpeg-sys-next asks pkg-config for libavcodec, not libavcodec-lenny.
+    for f in "$out"/lib/pkgconfig/*-lenny.pc; do
+        ln -sf "$(basename "$f")" "${f%-lenny.pc}.pc"
+    done
 fi

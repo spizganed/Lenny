@@ -210,6 +210,32 @@ pub struct Picture {
     pub n: u64,
 }
 
+static BGRA_POOL: std::sync::Mutex<Vec<Vec<u8>>> = std::sync::Mutex::new(Vec::new());
+
+/// Reuses a preview buffer from the pool so 60 fps preview does not page-fault every frame.
+pub(crate) fn take_bgra(len: usize) -> Vec<u8> {
+    if let Ok(mut pool) = BGRA_POOL.lock()
+        && let Some(i) = pool.iter().position(|b| b.capacity() >= len)
+    {
+        let mut buf = pool.swap_remove(i);
+        buf.resize(len, 0);
+        return buf;
+    }
+    vec![0; len]
+}
+
+impl Drop for Picture {
+    fn drop(&mut self) {
+        let buf = std::mem::take(&mut self.bgra);
+        if buf.capacity() > 0
+            && let Ok(mut pool) = BGRA_POOL.lock()
+            && pool.len() < 3
+        {
+            pool.push(buf);
+        }
+    }
+}
+
 pub trait Engine: Send + Sync {
     fn snapshot(&self) -> Arc<Snapshot>;
     /// The newest picture. Older ones are gone.

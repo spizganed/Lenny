@@ -116,11 +116,16 @@ fn turn<const N: usize>(
 struct Scaler {
     context: Option<ff::software::scaling::Context>,
     colour: Option<(ffi::AVColorSpace, bool)>,
+    fast: bool,
 }
 
 impl Scaler {
     fn run(&mut self, src: &Video, part: Rect, dst: &mut Video) -> Result<(), ff::Error> {
-        let flags = ff::software::scaling::Flags::BILINEAR;
+        let flags = if self.fast {
+            ff::software::scaling::Flags::FAST_BILINEAR
+        } else {
+            ff::software::scaling::Flags::BILINEAR
+        };
         let (from, to) = (src.format(), dst.format());
         let same = self.context.as_ref().is_some_and(|c| {
             let (i, o) = (c.input(), c.output());
@@ -548,8 +553,9 @@ impl Preview {
         let (w, h) = if rotation % 2 == 1 { (th, tw) } else { (tw, th) };
         let scaled = scratch(&mut self.scaled, Pixel::BGRA, w, h);
         let whole = Rect { x: 0, y: 0, w: frame.width(), h: frame.height() };
+        self.scaler.fast = true;
         self.scaler.run(frame, whole, scaled)?;
-        let mut bgra = vec![0; (tw * th * 4) as usize];
+        let mut bgra = crate::take_bgra((tw * th * 4) as usize);
         let size = (w as usize, h as usize);
         turn::<4>(scaled.data(0), scaled.stride(0), size, *rotation, *mirror, &mut bgra, tw as usize * 4);
         self.count += 1;

@@ -16,11 +16,27 @@ use crate::parts::{button, col, icon, paint_mark, row, spinner, title, txt};
 use crate::puppet::Mood;
 
 pub fn qr(uri: &str, side: f32) -> AnyElement {
-    let Ok(code) = qrcode::QrCode::new(uri) else {
+    use std::cell::RefCell;
+    use std::sync::Arc;
+    thread_local! {
+        static CACHE: RefCell<Option<(String, usize, Arc<[bool]>)>> = const { RefCell::new(None) };
+    }
+    let cached = CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if let Some((u, n, dark)) = cache.as_ref()
+            && u == uri
+        {
+            return Some((*n, dark.clone()));
+        }
+        let code = qrcode::QrCode::new(uri).ok()?;
+        let n = code.width();
+        let dark: Arc<[bool]> = code.to_colors().into_iter().map(|c| c == qrcode::Color::Dark).collect();
+        *cache = Some((uri.to_string(), n, dark.clone()));
+        Some((n, dark))
+    });
+    let Some((n, dark)) = cached else {
         return div().size(px(side)).into_any_element();
     };
-    let n = code.width();
-    let dark: Vec<bool> = code.to_colors().into_iter().map(|c| c == qrcode::Color::Dark).collect();
     canvas(
         |_, _, _| (),
         move |b, _, window, _| {

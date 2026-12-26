@@ -225,6 +225,7 @@ fn feed(shared: &Shared, mut camera: Box<dyn Camera>, format: Format) -> Result<
     let mut rested: Option<(bool, Instant)> = None;
     let start = lock(&shared.stage.wanted).crop;
     let mut glide = Glide { from: start, to: start, start: now };
+    let mut active = camera.in_use();
     loop {
         let (shot, fit, rest, sprites) = {
             let mut wanted = lock(&shared.stage.wanted);
@@ -233,11 +234,20 @@ fn feed(shared: &Shared, mut camera: Box<dyn Camera>, format: Format) -> Result<
                 if wanted.stop || (Format { w: o.w, h: o.h, fps: o.fps }) != format {
                     return Ok(());
                 }
-                let wait = pace.next(is_new(&wanted.shot, &last)).saturating_duration_since(Instant::now());
+                let wait = if active {
+                    pace.next(is_new(&wanted.shot, &last)).saturating_duration_since(Instant::now())
+                } else if is_new(&wanted.shot, &last) || wanted.check {
+                    Duration::ZERO
+                } else {
+                    Duration::from_millis(100)
+                };
                 if wait.is_zero() {
                     break;
                 }
                 wanted = wait_news(shared, wanted, wait);
+                if !active {
+                    break;
+                }
             }
             if std::mem::take(&mut wanted.check) && camera.problem().is_some() && !camera.in_use() {
                 // Open it again, with the part that was missing.
@@ -247,6 +257,7 @@ fn feed(shared: &Shared, mut camera: Box<dyn Camera>, format: Format) -> Result<
             (wanted.shot.clone(), wanted.output.fit, wanted.rest, wanted.sprites.clone())
         };
         let now = Instant::now();
+        active = camera.in_use();
         let fresh = is_new(&shot, &last);
         if let Some(cat) = rest {
             rested = Some((cat, now + RETURN));
@@ -261,21 +272,24 @@ fn feed(shared: &Shared, mut camera: Box<dyn Camera>, format: Format) -> Result<
             (Some(_), _) if live() => Drawn::Card(Text::NoPicture, None),
             _ => Drawn::Card(Text::Waiting, None),
         };
-        if draw != drawn || fresh && matches!(draw, Drawn::Shot(..)) {
-            match (&draw, &shot) {
-                (Drawn::Shot(crop, fit), Some(shot)) => {
-                    if let Err(e) = canvas.draw(shot, *crop, *fit, &sprites) {
-                        log::warn!("a picture could not be drawn: {e}");
+        let dirty = draw != drawn || fresh && matches!(draw, Drawn::Shot(..));
+        if active || matches!(drawn, Drawn::Nothing) || (dirty && matches!(draw, Drawn::Card(..))) {
+            if dirty {
+                match (&draw, &shot) {
+                    (Drawn::Shot(crop, fit), Some(shot)) => {
+                        if let Err(e) = canvas.draw(shot, *crop, *fit, &sprites) {
+                            log::warn!("a picture could not be drawn: {e}");
+                        }
                     }
+                    (Drawn::Card(text, cat), _) => canvas.draw_card(*text, *cat),
+                    _ => {}
                 }
-                (Drawn::Card(text, cat), _) => canvas.draw_card(*text, *cat),
-                _ => {}
+                drawn = draw;
             }
-            drawn = draw;
+            camera.write(&canvas.frame())?;
+            pace.done(Instant::now());
         }
         last = shot;
-        camera.write(&canvas.frame())?;
-        pace.done(Instant::now());
         if look <= now {
             look = now + Duration::from_millis(500);
             let status = working(&mut *camera);

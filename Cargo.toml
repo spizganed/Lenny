@@ -28,6 +28,15 @@ opt-level = 2
 [profile.dev.package.lenny-engine]
 opt-level = 3
 
+[profile.dev.package.lenny-camera]
+opt-level = 3
+
 [profile.release]
 lto = "fat"
 codegen-units = 1
+
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true

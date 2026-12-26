@@ -21,6 +21,8 @@ use crate::puppet::{H, LEFT, Mood, Puppet, TOP, W};
 use crate::stage::Rect;
 
 const FRAME: Duration = Duration::from_millis(16);
+/// Sitting still: blinking and looking around does not need 60 fps.
+const SIT: Duration = Duration::from_millis(50);
 /// Nobody draws it: look again after this time.
 const REST: Duration = Duration::from_millis(250);
 /// So far away the eyes are all the way to the side.
@@ -108,19 +110,22 @@ impl Cat {
         cx.spawn(async move |this, cx| {
             let mut last = Instant::now();
             loop {
-                let step = this.update(cx, |this, cx| {
+                let wait = this.update(cx, |this, cx| {
                     let dt = last.elapsed().as_secs_f32().min(0.1);
                     // In a call it moves also when the window is hidden.
                     let seen = this.drawn || this.in_call && this.yard.is_some();
+                    if !seen {
+                        return REST;
+                    }
                     if this.step(dt, cx) {
                         this.drawn = false;
                         cx.notify();
                     }
-                    seen
+                    if this.yard.is_some() { FRAME } else { SIT }
                 });
                 last = Instant::now();
-                let Ok(seen) = step else { break };
-                cx.background_executor().timer(if seen { FRAME } else { REST }).await;
+                let Ok(wait) = wait else { break };
+                cx.background_executor().timer(wait).await;
             }
         })
         .detach();

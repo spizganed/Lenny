@@ -189,7 +189,7 @@ impl Lenny {
                     .py(px(14.))
                     .overflow_y_scroll()
                     // Not the scrolling box itself: that one would squeeze its rows instead of scrolling.
-                    .child(col().max_w(px(680.)).child(head).child(page)),
+                    .child(col().mt(px(12. * (1. - t))).max_w(px(680.)).child(head).child(page)),
             )
             .into_any_element()
     }

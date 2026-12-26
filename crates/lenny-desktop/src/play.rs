@@ -141,6 +141,12 @@ pub struct Play {
     rest: f32,
     hits: u32,
     age: f32,
+    /// Seconds of quiet sitting before it entertains itself.
+    idle_next: f32,
+    /// The current toy was picked by the cat itself.
+    auto: bool,
+    /// A spot on the floor it decided to walk to.
+    stroll: Option<f32>,
     seed: u32,
     placed: bool,
 }
@@ -157,7 +163,7 @@ fn far(a: (f32, f32), b: (f32, f32)) -> f32 {
 
 impl Play {
     pub fn new(seed: u32) -> Self {
-        Self {
+        let mut s = Self {
             pixel: 2.,
             toy: Toy::None,
             at: (0., 0.),
@@ -174,8 +180,44 @@ impl Play {
             rest: 0.,
             hits: 0,
             age: 0.,
+            idle_next: 0.,
+            auto: false,
+            stroll: None,
             seed: seed | 1,
             placed: false,
+        };
+        s.chance();
+        s.chance();
+        s.reset_idle();
+        s
+    }
+
+    fn reset_idle(&mut self) {
+        self.idle_next = 20. + 15. * self.chance();
+    }
+
+    /// Picks a toy or a short walk by itself when nothing is going on.
+    fn amuse(&mut self, area: Rect) {
+        let p = self.pixel;
+        let pick = self.chance();
+        if pick < 0.30 {
+            self.take(Toy::Ball, area);
+            self.auto = true;
+        } else if pick < 0.55 {
+            self.take(Toy::Box, area);
+            self.auto = true;
+        } else if pick < 0.78 {
+            self.take(Toy::Treat, area);
+            self.carried = false;
+            self.auto = true;
+            let wall = 26. * p;
+            let x = (area.x + wall) + self.chance() * (area.w - 2. * wall).max(0.);
+            self.ball = ((x, area.y + area.h * 0.32), (0., 0.));
+        } else {
+            let wall = 24. * p;
+            let x = (area.x + wall) + self.chance() * (area.w - 2. * wall).max(0.);
+            self.stroll = Some(x);
+            self.reset_idle();
         }
     }
 
@@ -191,7 +233,8 @@ impl Play {
     }
 
     pub fn grab(&mut self, hand: (f32, f32)) {
-        (self.act, self.hand, self.inside) = (Act::Held, (hand, (0., 0.)), None);
+        (self.act, self.hand, self.inside, self.auto, self.stroll) = (Act::Held, (hand, (0., 0.)), None, false, None);
+        self.reset_idle();
     }
 
     /// Lets go. A fast hand throws it.
@@ -205,7 +248,9 @@ impl Play {
     }
 
     pub fn take(&mut self, toy: Toy, area: Rect) {
-        (self.toy, self.hits, self.age, self.rest, self.inside) = (toy, 0, 0., 0., None);
+        (self.toy, self.hits, self.age, self.rest, self.inside, self.auto, self.stroll) =
+            (toy, 0, 0., 0., None, false, None);
+        self.reset_idle();
         self.carried = toy == Toy::Treat;
         if matches!(self.act, Act::Eat(_)) {
             self.act = Act::Sit;
@@ -246,6 +291,7 @@ impl Play {
         let on = dx.abs() < 15. * self.pixel && (0. ..38. * self.pixel).contains(&up);
         if on && matches!(self.act, Act::Sit) && matches!(self.toy, Toy::None | Toy::Box) {
             self.strokes = (self.strokes + far(from, to) / self.pixel).min(260.);
+            self.idle_next = self.idle_next.max(10.);
         }
     }
 
@@ -294,6 +340,29 @@ impl Play {
             return false;
         }
 
+        // An auto-spawned box leaves after a while so the cat does not sit in it forever.
+        if self.auto && self.toy == Toy::Box && self.inside.is_some_and(|t| t > 14.) {
+            (self.inside, self.toy, self.auto) = (None, Toy::None, false);
+            self.act = Act::Leap;
+            let hop_x = if self.at.0 > area.x + area.w / 2. { -60. } else { 60. } * p;
+            self.speed = (hop_x, -(2. * GRAVITY * 14.).sqrt() * p);
+            self.reset_idle();
+        }
+        // When idle on its own, entertain itself with a random toy or short stroll.
+        if self.toy == Toy::None && matches!(self.act, Act::Sit) && !self.purrs() {
+            if let Some(goal) = self.stroll {
+                if (goal - self.at.0).abs() <= 26. * p {
+                    self.stroll = None;
+                    self.reset_idle();
+                }
+            } else {
+                self.idle_next -= dt;
+                if self.idle_next <= 0. && area.w >= 80. * p {
+                    self.amuse(area);
+                }
+            }
+        }
+
         let mut won = self.toy == Toy::Ball && self.roll(dt, area);
         if self.toy == Toy::Box || self.toy == Toy::Treat && !self.carried {
             // Down, and no bounce.
@@ -302,7 +371,7 @@ impl Play {
             *y = (*y + *v * dt).min(floor);
         }
         let target = match self.toy {
-            Toy::None => None,
+            Toy::None => self.stroll.map(|x| (x, floor)),
             Toy::Laser => {
                 pointer.filter(|t| (area.x..=area.x + area.w).contains(&t.0) && (area.y..=floor).contains(&t.1))
             }
@@ -328,7 +397,8 @@ impl Play {
             Act::Crouch(_) => self.leap(target),
             Act::Eat(left) if left > dt => self.act = Act::Eat(left - dt),
             Act::Eat(_) => {
-                (self.act, self.toy) = (Act::Sit, Toy::None);
+                (self.act, self.toy, self.auto) = (Act::Sit, Toy::None, false);
+                self.reset_idle();
                 self.love(4);
                 won = true;
             }
@@ -442,7 +512,8 @@ impl Play {
         self.ball = ((x, y), (vx, vy));
         let done = self.hits >= 10 || self.age > 25.;
         if done {
-            self.toy = Toy::None;
+            (self.toy, self.auto) = (Toy::None, false);
+            self.reset_idle();
         }
         done
     }
@@ -686,5 +757,28 @@ mod tests {
             assert_eq!((won, play.toy), (1, Toy::None), "seed {seed}");
             assert!(play.hits > 2, "seed {seed}: only {} hits", play.hits);
         }
+    }
+
+    #[test]
+    fn it_plays_by_itself_when_idle() {
+        let mut saw_toy = false;
+        let mut saw_stroll = false;
+        for seed in 1..40 {
+            let mut play = Play::new(seed);
+            play.step(DT, AREA, None);
+            let start_x = play.at.0;
+            for _ in 0..60 * 40 {
+                play.step(DT, AREA, None);
+                inside(&play);
+                if play.toy != Toy::None {
+                    saw_toy = true;
+                    break;
+                }
+                if (play.at.0 - start_x).abs() > 20. {
+                    saw_stroll = true;
+                }
+            }
+        }
+        assert!(saw_toy && saw_stroll, "expected both idle toys and strolls");
     }
 }

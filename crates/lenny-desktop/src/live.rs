@@ -114,14 +114,14 @@ impl Lenny {
         let zoom = self.slider("zoom", zooms, at, false, cx, |this, zoom, cx| {
             this.set(Set { zoom: Some(zoom), ..Default::default() }, cx)
         });
-        let line = |name: SharedString, value: SharedString| {
+        let line = |name: SharedString, value: SharedString, active: bool| {
             row()
                 .h(px(24.))
                 .gap(px(8.))
                 .child(txt(name, 13., 500, p.text).flex_1())
-                .child(txt(value, 13., 600, p.muted))
+                .child(txt(value, 13., 600, if active { p.text } else { p.muted }))
         };
-        let zoom = col().child(line("Zoom".into(), format!("{}×", times(state.zoom)).into())).child(zoom);
+        let zoom = col().child(line("Zoom".into(), format!("{}×", times(state.zoom)).into(), (state.zoom - 1.).abs() > 0.05)).child(zoom);
 
         // ---- Picture ----
         // The presets are points on the scale of the colour temperature: one of the two is enough.
@@ -166,7 +166,7 @@ impl Lenny {
                     let id = id.clone();
                     move |this, value, cx| this.set(one(&id, Value { auto: false, value }), cx)
                 });
-                col().when(t.off, |el| el.opacity(0.35)).child(line(t.name, shown).children(auto)).child(slider)
+                col().when(t.off, |el| el.opacity(0.35)).child(line(t.name, shown, !t.auto).children(auto)).child(slider)
             })
             .collect();
         let undo = changed.then(|| {
@@ -211,26 +211,30 @@ impl Lenny {
         });
         let about = picked.map_or("Set by hand on the phone", |i| QUALITY[i].2);
 
+        let card = || {
+            col().gap(px(5.)).px(px(10.)).py(px(7.)).rounded(px(12.)).bg(p.page).border_1().border_color(p.border)
+        };
         // Not the scrolling box itself: that one would squeeze its rows instead of scrolling.
         let all = col()
-            .gap(px(8.))
-            .child(col().gap(px(6.)).child(head("Camera")).children(which).children(lens).child(zoom))
+            .gap(px(6.))
+            .child(card().child(head("Camera")).children(which).children(lens).child(zoom))
             .child(
-                col()
-                    .gap(px(4.))
-                    .child(row().h(px(22.)).justify_between().child(head("Picture")).children(undo))
+                card()
+                    .gap(px(2.))
+                    .child(row().h(px(20.)).justify_between().child(head("Picture")).children(undo))
                     .children(tools),
             )
-            .child(col().gap(px(8.)).child(head("View")).child(views))
-            .child(col().gap(px(8.)).child(head("Quality")).child(quality).child(txt(about, 12., 400, p.muted)));
+            .child(card().gap(px(6.)).child(head("View")).child(views))
+            .child(card().gap(px(6.)).child(head("Quality")).child(quality).child(txt(about, 12., 400, p.muted)));
         div()
             .id("side-panel")
             .absolute()
             .top_0()
             .bottom_0()
             .right(px(-PANEL * (1. - shown)))
+            .opacity(shown.clamp(0., 1.))
             .w(px(PANEL))
-            .px(px(16.))
+            .px(px(10.))
             .py(px(8.))
             .overflow_y_scroll()
             .occlude()
@@ -239,6 +243,114 @@ impl Lenny {
             .border_color(p.border)
             .child(all)
             .into_any_element()
+    }
+
+    /// Compact floating HUD at the bottom of the stage when the side panel is hidden.
+    pub fn quick_hud(&mut self, live: &Live, snap: &Snapshot, shown: f32, cx: &mut Context<Self>) -> Div {
+        let p = on_stage();
+        let state = self.state(live);
+        let camera = self.camera(live).cloned();
+        let stops = camera.as_ref().map(|c| c.stops.clone()).unwrap_or_default();
+        let active_stop = stops.iter().rposition(|s| *s <= state.zoom + 0.01);
+        let torch = camera.as_ref().is_some_and(|c| c.controls.iter().any(|c| c.id == "torch"));
+        let lit = state.controls.get("torch").is_some_and(|v| v.value > 0.5);
+        let cut = snap.crop != Crop::default();
+        let sep = || div().w(px(1.)).h(px(20.)).mx(px(4.)).bg(p.border);
+        let mut bar = panel(&p).rounded_full().p(px(5.)).flex().flex_row().items_center().gap(px(4.));
+        if stops.len() > 1 {
+            for (i, stop) in stops.iter().enumerate() {
+                let on = active_stop == Some(i);
+                let (bg, fg) = if on { (cobalt(), white()) } else { (transparent_black(), p.text) };
+                let val = *stop;
+                bar = bar.child(
+                    tap(row(), SharedString::from(format!("hud-lens-{i}")), "Switch lens", bg, &p)
+                        .h(px(30.))
+                        .px(px(10.))
+                        .rounded_full()
+                        .child(txt(format!("{}×", times(val)), 12., 600, fg))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set(Set { zoom: Some(val), ..Default::default() }, cx);
+                        })),
+                );
+            }
+            bar = bar.child(sep());
+        }
+        bar = bar
+            .child(
+                round_button("hud-mirror", assets::MIRROR, "Mirror (M)", 30., state.mirror, transparent_black(), &p)
+                    .on_click(cx.listener(|this, _, _, cx| this.act(Do::Mirror, cx))),
+            )
+            .child(
+                round_button("hud-rotate", assets::TURN, "Rotate 90° (R)", 30., false, transparent_black(), &p)
+                    .on_click(cx.listener(|this, _, _, cx| this.act(Do::Rotate, cx))),
+            )
+            .child(
+                round_button("hud-crop", assets::FRAME, "Crop (C)", 30., cut, transparent_black(), &p)
+                    .on_click(cx.listener(|this, _, _, cx| this.act(Do::Crop, cx))),
+            );
+        if torch {
+            bar = bar.child(
+                round_button("hud-light", assets::LIGHT, "Light (L)", 30., lit, transparent_black(), &p)
+                    .on_click(cx.listener(|this, _, _, cx| this.act(Do::Light, cx))),
+            );
+        }
+        if cut {
+            bar = bar.child(
+                tap(row(), "hud-reset-crop", "Reset crop", p.control, &p)
+                    .h(px(28.))
+                    .px(px(10.))
+                    .rounded_full()
+                    .child(txt("Reset crop", 12., 600, p.text))
+                    .on_click(cx.listener(|this, _, _, _| this.engine.send(Command::Crop(Crop::default())))),
+            );
+        }
+        bar = bar.child(sep()).child(
+            tap(row(), "hud-panel", "Open controls (H)", transparent_black(), &p)
+                .h(px(30.))
+                .px(px(10.))
+                .gap(px(6.))
+                .rounded_full()
+                .child(icon(assets::PANEL, 14., p.text))
+                .child(txt("Controls", 12., 600, p.text))
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx))),
+        );
+        row()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(px(14. - 18. * (1. - shown)))
+            .opacity(shown.clamp(0., 1.))
+            .justify_center()
+            .child(bar)
+    }
+
+    /// Small corner badge when a crop is active outside framing mode.
+    pub fn crop_badge(&mut self, right: f32, shown: f32, cx: &mut Context<Self>) -> Div {
+        let p = on_stage();
+        row()
+            .absolute()
+            .top(px(12. - 10. * (1. - shown)))
+            .right(px(right + 12.))
+            .opacity(shown.clamp(0., 1.))
+            .child(
+                panel(&p)
+                    .rounded_full()
+                    .p(px(4.))
+                    .pl(px(12.))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(txt("Cropped", 12., 600, p.text))
+                    .child(
+                        tap(row(), "badge-reset-crop", "Whole picture", p.control, &p)
+                            .h(px(24.))
+                            .px(px(10.))
+                            .rounded_full()
+                            .child(txt("Reset", 11., 600, p.text))
+                            .on_click(cx.listener(|this, _, _, _| this.engine.send(Command::Crop(Crop::default())))),
+                    ),
+            )
     }
 
     /// The numbers of the stream, always in sight.
@@ -355,10 +467,17 @@ impl Lenny {
     }
 
     /// While a part of the picture is picked.
-    pub fn frame_bar(&mut self, snap: &Snapshot, right: f32, cx: &mut Context<Self>) -> Div {
+    pub fn frame_bar(&mut self, snap: &Snapshot, right: f32, shown: f32, cx: &mut Context<Self>) -> Div {
         let p = on_stage();
         let cut = snap.crop != Crop::default();
-        row().absolute().left_0().right(px(right)).bottom(px(16.)).justify_center().child(
+        row()
+            .absolute()
+            .left_0()
+            .right(px(right))
+            .bottom(px(16. - 18. * (1. - shown)))
+            .opacity(shown.clamp(0., 1.))
+            .justify_center()
+            .child(
             panel(&p)
                 .rounded_full()
                 .p(px(6.))
