@@ -176,7 +176,6 @@ class Camera(context: Context, private val measured: Measured) {
     private var opened: Side? = null
     private var session: CameraCaptureSession? = null
     private var configured: List<Any?> = emptyList()
-    private var texture: SurfaceTexture? = null
     private var surface: Surface? = null
     private var visible = false
     private var feed: Feed? = null
@@ -217,9 +216,8 @@ class Camera(context: Context, private val measured: Measured) {
     }.distinctBy { it.front to it.factor }
 
     /** The surface of the preview, `null` when it is gone. */
-    fun preview(t: SurfaceTexture?) = work.post {
-        texture = t
-        surface = t?.let(::Surface)
+    fun preview(s: Surface?) = work.post {
+        surface = s
         update()
     }
 
@@ -364,8 +362,6 @@ class Camera(context: Context, private val measured: Measured) {
             session?.stopRepeating()
             session = null
             configured = want
-            // The camera takes its size from here. A TextureView sets its own again, without a word, when the app comes back.
-            texture?.setDefaultBufferSize(PREVIEW.width, PREVIEW.height)
             // The preview comes first: with the other order, some Samsung phones fail without a word.
             val outputs = listOfNotNull(want[0] as Surface?, f?.surface).map(::OutputConfiguration)
             val config = SessionConfiguration(

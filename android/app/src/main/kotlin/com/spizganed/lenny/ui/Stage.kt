@@ -1,6 +1,8 @@
 package com.spizganed.lenny.ui
 
+import android.content.Context
 import android.graphics.SurfaceTexture
+import android.view.Surface
 import android.view.TextureView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -86,7 +88,7 @@ fun Stage(app: App, allowed: Boolean, live: Boolean, modifier: Modifier = Modifi
                 }
             when {
                 scene -> TestPicture(picture)
-                allowed -> AndroidView({ TextureView(it).apply { surfaceTextureListener = Preview(camera) } }, picture)
+                allowed -> AndroidView({ Preview(it, camera) }, picture)
             }
             if (app.grid) Grid()
             FocusMark(app, rotation)
@@ -94,18 +96,31 @@ fun Stage(app: App, allowed: Boolean, live: Boolean, modifier: Modifier = Modifi
     }
 }
 
-private class Preview(private val camera: Camera) : TextureView.SurfaceTextureListener {
-    override fun onSurfaceTextureAvailable(t: SurfaceTexture, w: Int, h: Int) {
-        camera.preview(t)
+/**
+ * The camera takes the size of its picture from the buffers. A TextureView sets them to its own size again, without a word,
+ * when the app comes back, also while the camera starts. Then the picture is squashed. These buffers keep their size.
+ */
+private class Buffers : SurfaceTexture(false) {
+    init {
+        setDefaultBufferSize(0, 0)
     }
 
-    override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean {
+    override fun setDefaultBufferSize(w: Int, h: Int) = super.setDefaultBufferSize(Camera.PREVIEW.width, Camera.PREVIEW.height)
+}
+
+private class Preview(context: Context, private val camera: Camera) : TextureView(context) {
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        val buffers = Buffers()
+        setSurfaceTexture(buffers)
+        camera.preview(Surface(buffers))
+    }
+
+    /** The view then releases the buffers by itself. */
+    override fun onDetachedFromWindow() {
         camera.preview(null)
-        return true
+        super.onDetachedFromWindow()
     }
-
-    override fun onSurfaceTextureSizeChanged(t: SurfaceTexture, w: Int, h: Int) {}
-    override fun onSurfaceTextureUpdated(t: SurfaceTexture) {}
 }
 
 /** Quarters clockwise from the frame to the picture on this screen. */

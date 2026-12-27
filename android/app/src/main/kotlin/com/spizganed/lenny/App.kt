@@ -335,6 +335,8 @@ class App(private val context: Context) {
             val now = SystemClock.elapsedRealtime()
             if (!v) left = now else if (now - left > 60_000) opened = true
             if (!v) scanning = false
+            // The camera service of Android was starting again when Lenny looked.
+            if (v && camera.sides.isEmpty()) camera.allowed()
             show()
             look()
         }
