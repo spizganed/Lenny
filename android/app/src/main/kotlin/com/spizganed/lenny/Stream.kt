@@ -336,6 +336,7 @@ class Stream(
             if (e !== last || camera.health != Health.Live || camera.moving) {
                 last = e
                 frames = e.frames.get()
+                camera.longest.set(0)
                 ticks = 0
                 bad = 0
                 continue
@@ -343,11 +344,14 @@ class Stream(
             if (++ticks < 6 && e.alive) continue
             val n = e.frames.get() - frames
             frames += n
+            val exposure = camera.longest.getAndSet(0)
             ticks = 0
             if (!e.alive || n == 0) {
                 stepDown(e, "no frames")
             } else if (n < e.mode.fps * 3 * 0.85 && !camera.scene) {
-                if (++bad == 2) stepDown(e, "$n frames in 3 s")
+                // In the dark some cameras expose longer than a frame lasts. That is slow by design, and no fault of the mode.
+                if (exposure > 1_000_000_000L / e.mode.fps) bad = 0
+                else if (++bad == 2) stepDown(e, "$n frames in 3 s, exposure ${exposure / 1_000_000} ms")
             } else {
                 if (bad == 0 && good != e.mode && !camera.scene) camera.side?.let { measured.worked(key(it, e.mode, e.codec)) }
                 bad = 0

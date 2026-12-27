@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.core.content.edit
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -164,6 +165,9 @@ class Camera(context: Context, private val measured: Measured) {
         private set
     var focus by mutableFloatStateOf(0f)
         private set
+
+    /** The longest exposure since the last look at it, in nanoseconds. */
+    val longest = AtomicLong()
 
     /** No picture yet, and that is no fault of the mode. */
     val moving get() = !showing && !scene
@@ -524,6 +528,7 @@ class Camera(context: Context, private val measured: Measured) {
         private var n = 0
         override fun onCaptureCompleted(s: CameraCaptureSession, request: CaptureRequest, r: TotalCaptureResult) {
             if (s !== session) return
+            r.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { longest.accumulateAndGet(it, ::maxOf) }
             if (seen != turn) { // The first frame of this session.
                 seen = turn
                 refusals = 0
