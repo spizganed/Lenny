@@ -1,6 +1,16 @@
 # Lenny
 
-Your phone's camera as a real webcam on Windows 11 and Linux. Over Wi-Fi or a USB cable. No account, no ads, no watermark.
+Use your Android phone as a webcam on Windows 11 and Linux, over Wi-Fi or a USB cable. Up to 4K, no account, no ads, no watermark.
+
+**[Website](https://spizganed.github.io/Lenny/)** · **[Download](https://github.com/spizganed/Lenny/releases/latest)** · [Questions](https://spizganed.github.io/Lenny/#faq)
+
+![Lenny on the computer, showing the live camera of the phone](docs/img/desktop-live.webp)
+
+<p align="center">
+  <img src="docs/img/phone-home.webp" width="30%" alt="Lenny on Android, looking for a computer">
+  <img src="docs/img/phone-live.webp" width="30%" alt="Lenny on Android with the camera live">
+  <img src="docs/img/phone-controls.webp" width="30%" alt="Lenny on Android with the brightness dial open">
+</p>
 
 ## Highlights
 
